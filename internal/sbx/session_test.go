@@ -16,11 +16,17 @@ import (
 
 type sessionTestService struct {
 	daemon.UnimplementedStartedServiceServer
-	heartbeat func(grpc.ServerStreamingServer[daemon.ServiceStatus]) error
-	outbounds func(grpc.ServerStreamingServer[daemon.OutboundList]) error
+	getVersion func(context.Context) (*daemon.Version, error)
+	heartbeat  func(grpc.ServerStreamingServer[daemon.ServiceStatus]) error
+	status     func(grpc.ServerStreamingServer[daemon.Status]) error
+	groups     func(grpc.ServerStreamingServer[daemon.Groups]) error
+	outbounds  func(grpc.ServerStreamingServer[daemon.OutboundList]) error
 }
 
-func (*sessionTestService) GetVersion(context.Context, *emptypb.Empty) (*daemon.Version, error) {
+func (s *sessionTestService) GetVersion(ctx context.Context, _ *emptypb.Empty) (*daemon.Version, error) {
+	if s.getVersion != nil {
+		return s.getVersion(ctx)
+	}
 	return &daemon.Version{Version: "1.14.0", ApiVersion: 4}, nil
 }
 
@@ -40,12 +46,18 @@ func (s *sessionTestService) SubscribeServiceStatus(_ *emptypb.Empty, stream grp
 	return stream.Context().Err()
 }
 
-func (*sessionTestService) SubscribeStatus(_ *daemon.SubscribeStatusRequest, stream grpc.ServerStreamingServer[daemon.Status]) error {
+func (s *sessionTestService) SubscribeStatus(_ *daemon.SubscribeStatusRequest, stream grpc.ServerStreamingServer[daemon.Status]) error {
+	if s.status != nil {
+		return s.status(stream)
+	}
 	<-stream.Context().Done()
 	return stream.Context().Err()
 }
 
-func (*sessionTestService) SubscribeGroups(_ *emptypb.Empty, stream grpc.ServerStreamingServer[daemon.Groups]) error {
+func (s *sessionTestService) SubscribeGroups(_ *emptypb.Empty, stream grpc.ServerStreamingServer[daemon.Groups]) error {
+	if s.groups != nil {
+		return s.groups(stream)
+	}
 	<-stream.Context().Done()
 	return stream.Context().Err()
 }
@@ -162,17 +174,179 @@ func TestSessionCloseClosesEvents(t *testing.T) {
 	session := newSession(newTestClient(t, &sessionTestService{}, ""))
 	session.Start()
 	_ = nextConnEvent(t, session.Events())
-	done := make(chan struct{})
+	closeAndDrain(t, session)
+}
+
+func TestSessionPostConnectAuthFailure(t *testing.T) {
+	var statusCalls, heartbeatCalls, outboundsCalls atomic.Int32
+	heartbeatStarted := make(chan struct{})
+	heartbeatCanceled := make(chan struct{})
+	service := &sessionTestService{
+		heartbeat: func(stream grpc.ServerStreamingServer[daemon.ServiceStatus]) error {
+			if heartbeatCalls.Add(1) == 1 {
+				close(heartbeatStarted)
+			}
+			<-stream.Context().Done()
+			close(heartbeatCanceled)
+			return stream.Context().Err()
+		},
+		status: func(stream grpc.ServerStreamingServer[daemon.Status]) error {
+			statusCalls.Add(1)
+			select {
+			case <-heartbeatStarted:
+			case <-stream.Context().Done():
+				return stream.Context().Err()
+			}
+			return status.Error(codes.Unauthenticated, "secret rotated")
+		},
+		outbounds: func(grpc.ServerStreamingServer[daemon.OutboundList]) error {
+			outboundsCalls.Add(1)
+			return nil
+		},
+	}
+	session := newSession(newTestClient(t, service, ""))
+	session.backoffStart = time.Millisecond
+	session.backoffMax = time.Millisecond
+	session.Start()
+
+	if got := nextConnEvent(t, session.Events()); got.State != StateConnected {
+		t.Fatalf("first state = %v, want connected", got.State)
+	}
+	failed := nextConnEvent(t, session.Events())
+	if failed.State != StateFailed || KindOf(failed.Err) != KindAuth {
+		t.Fatalf("second event = %#v (kind %v), want failed/auth", failed, KindOf(failed.Err))
+	}
+	waitClosed(t, heartbeatCanceled, "heartbeat stream to be canceled")
+
+	session.SetStream(StreamOutbounds, true)
+	if extra := closeAndDrainConnEvents(t, session); len(extra) != 0 {
+		t.Fatalf("unexpected conn events after StateFailed: %#v", extra)
+	}
+	if statusCalls.Load() != 1 || heartbeatCalls.Load() != 1 || outboundsCalls.Load() != 0 {
+		t.Fatalf("subscriptions: status=%d heartbeat=%d outbounds=%d, want 1, 1, 0",
+			statusCalls.Load(), heartbeatCalls.Load(), outboundsCalls.Load())
+	}
+}
+
+func TestSessionPostConnectIncompatibleVersion(t *testing.T) {
+	var versionCalls, heartbeatCalls atomic.Int32
+	statusStarted := make(chan struct{})
+	statusCanceled := make(chan struct{})
+	service := &sessionTestService{
+		getVersion: func(context.Context) (*daemon.Version, error) {
+			if versionCalls.Add(1) == 1 {
+				return &daemon.Version{Version: "1.14.0", ApiVersion: 4}, nil
+			}
+			return &daemon.Version{Version: "1.13.0", ApiVersion: 3}, nil
+		},
+		heartbeat: func(stream grpc.ServerStreamingServer[daemon.ServiceStatus]) error {
+			if heartbeatCalls.Add(1) == 1 {
+				select {
+				case <-statusStarted:
+				case <-stream.Context().Done():
+					return stream.Context().Err()
+				}
+				return status.Error(codes.Unavailable, "restarting")
+			}
+			if err := stream.Send(&daemon.ServiceStatus{Status: daemon.ServiceStatus_STARTED}); err != nil {
+				return err
+			}
+			<-stream.Context().Done()
+			return stream.Context().Err()
+		},
+		status: func(stream grpc.ServerStreamingServer[daemon.Status]) error {
+			close(statusStarted)
+			<-stream.Context().Done()
+			close(statusCanceled)
+			return stream.Context().Err()
+		},
+	}
+	session := newSession(newTestClient(t, service, ""))
+	session.backoffStart = time.Millisecond
+	session.backoffMax = time.Millisecond
+	session.Start()
+
+	if got := nextConnEvent(t, session.Events()); got.State != StateConnected {
+		t.Fatalf("first state = %v, want connected", got.State)
+	}
+	if got := nextConnEvent(t, session.Events()); got.State != StateReconnecting {
+		t.Fatalf("second state = %v, want reconnecting", got.State)
+	}
+	failed := nextConnEvent(t, session.Events())
+	if failed.State != StateFailed || KindOf(failed.Err) != KindIncompatible {
+		t.Fatalf("third event = %#v (kind %v), want failed/incompatible", failed, KindOf(failed.Err))
+	}
+	waitClosed(t, statusCanceled, "status stream to be canceled")
+	if extra := closeAndDrainConnEvents(t, session); len(extra) != 0 {
+		t.Fatalf("unexpected conn events after StateFailed: %#v", extra)
+	}
+}
+
+func TestSessionConcurrentFatalErrorsEmitSingleFailedEvent(t *testing.T) {
+	release := make(chan struct{})
+	var ready atomic.Int32
+	failOnRelease := func() error {
+		if ready.Add(1) == 3 {
+			close(release)
+		}
+		<-release
+		return status.Error(codes.Unauthenticated, "secret rotated")
+	}
+	service := &sessionTestService{
+		heartbeat: func(grpc.ServerStreamingServer[daemon.ServiceStatus]) error { return failOnRelease() },
+		status:    func(grpc.ServerStreamingServer[daemon.Status]) error { return failOnRelease() },
+		groups:    func(grpc.ServerStreamingServer[daemon.Groups]) error { return failOnRelease() },
+	}
+	session := newSession(newTestClient(t, service, ""))
+	session.backoffStart = time.Millisecond
+	session.backoffMax = time.Millisecond
+	session.Start()
+
+	if got := nextConnEvent(t, session.Events()); got.State != StateConnected {
+		t.Fatalf("first state = %v, want connected", got.State)
+	}
+	failed := nextConnEvent(t, session.Events())
+	if failed.State != StateFailed || KindOf(failed.Err) != KindAuth {
+		t.Fatalf("second event = %#v (kind %v), want failed/auth", failed, KindOf(failed.Err))
+	}
+	if extra := closeAndDrainConnEvents(t, session); len(extra) != 0 {
+		t.Fatalf("unexpected conn events after StateFailed: %#v", extra)
+	}
+}
+
+func waitClosed(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+func closeAndDrain(t *testing.T, session *Session) {
+	t.Helper()
+	_ = closeAndDrainConnEvents(t, session)
+}
+
+func closeAndDrainConnEvents(t *testing.T, session *Session) []*ConnEvent {
+	t.Helper()
+	done := make(chan []*ConnEvent, 1)
 	go func() {
 		session.Close()
-		for range session.Events() {
+		var events []*ConnEvent
+		for raw := range session.Events() {
+			if event, ok := raw.(*ConnEvent); ok {
+				events = append(events, event)
+			}
 		}
-		close(done)
+		done <- events
 	}()
 	select {
-	case <-done:
+	case events := <-done:
+		return events
 	case <-time.After(2 * time.Second):
 		t.Fatal("Close did not return and close Events")
+		return nil
 	}
 }
 
