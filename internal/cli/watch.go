@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 )
 
 func validateStreamingOutput(output, flag string) error {
@@ -45,8 +46,17 @@ func (f *frameWriter) Before() error {
 	return nil
 }
 
-func streamContext() (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+func streamContext(parent context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+}
+
+func snapshotContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	sigCtx, stop := streamContext(parent)
+	ctx, cancel := context.WithTimeout(sigCtx, timeout)
+	return ctx, func() {
+		cancel()
+		stop()
+	}
 }
 
 func canceledStream(err error, ctx context.Context) error {

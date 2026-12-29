@@ -43,6 +43,9 @@ func newRootCommand() *cobra.Command {
 			flags.serverSet = cmd.Flags().Changed("server")
 			flags.urlSet = cmd.Flags().Changed("url")
 			flags.secretSet = cmd.Flags().Changed("secret")
+			if flags.Timeout <= 0 {
+				return &UsageError{Msg: "--timeout must be positive"}
+			}
 			switch flags.Output {
 			case "table", "json", "jsonl":
 				return nil

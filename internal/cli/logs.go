@@ -47,7 +47,13 @@ func newLogsCommand(flags *rootFlags) *cobra.Command {
 				}
 			}
 
-			ctx, cancel := streamContext()
+			var ctx context.Context
+			var cancel context.CancelFunc
+			if follow {
+				ctx, cancel = streamContext(cmd.Context())
+			} else {
+				ctx, cancel = snapshotContext(cmd.Context(), flags.Timeout)
+			}
 			defer cancel()
 			color := colorsEnabled(flags)
 			err = client.WatchLogs(ctx, func(batch sbx.LogBatch) error {

@@ -72,7 +72,13 @@ func newStatusCommand(flags *rootFlags) *cobra.Command {
 				Warnings:   warnings,
 			}
 
-			streamCtx, streamCancel := streamContext()
+			var streamCtx context.Context
+			var streamCancel context.CancelFunc
+			if watch {
+				streamCtx, streamCancel = streamContext(cmd.Context())
+			} else {
+				streamCtx, streamCancel = snapshotContext(cmd.Context(), flags.Timeout)
+			}
 			defer streamCancel()
 			frames := newFrameWriter(cmd.OutOrStdout(), flags.Output == "table", watch)
 			err = client.WatchStatus(streamCtx, interval, func(status sbx.Status) error {

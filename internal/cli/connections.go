@@ -39,7 +39,13 @@ func newConnectionsCommand(flags *rootFlags) *cobra.Command {
 				return err
 			}
 			defer client.Close()
-			ctx, cancel := streamContext()
+			var ctx context.Context
+			var cancel context.CancelFunc
+			if watch {
+				ctx, cancel = streamContext(cmd.Context())
+			} else {
+				ctx, cancel = snapshotContext(cmd.Context(), flags.Timeout)
+			}
 			defer cancel()
 			tableState := sbx.NewConnectionTable(connectionClosedLimit, interval)
 			frames := newFrameWriter(cmd.OutOrStdout(), flags.Output == "table", watch)
@@ -136,7 +142,7 @@ func newConnectionShowCommand(flags *rootFlags) *cobra.Command {
 				return err
 			}
 			defer client.Close()
-			connection, err := findConnection(client, args[0])
+			connection, err := findConnection(cmd.Context(), flags.Timeout, client, args[0])
 			if err != nil {
 				return err
 			}
@@ -184,7 +190,7 @@ func newConnectionCloseCommand(flags *rootFlags) *cobra.Command {
 				return nil
 			}
 
-			connection, err := findConnection(client, args[0])
+			connection, err := findConnection(cmd.Context(), flags.Timeout, client, args[0])
 			if err != nil {
 				return err
 			}
@@ -207,8 +213,8 @@ func newConnectionCloseCommand(flags *rootFlags) *cobra.Command {
 }
 
 // findConnection takes one connections frame and resolves id, which may be a unique prefix.
-func findConnection(client *sbx.Client, id string) (sbx.Connection, error) {
-	ctx, cancel := streamContext()
+func findConnection(parent context.Context, timeout time.Duration, client *sbx.Client, id string) (sbx.Connection, error) {
+	ctx, cancel := snapshotContext(parent, timeout)
 	defer cancel()
 	tableState := sbx.NewConnectionTable(connectionClosedLimit, time.Second)
 	err := client.WatchConnections(ctx, time.Second, func(batch sbx.ConnectionBatch) error {
