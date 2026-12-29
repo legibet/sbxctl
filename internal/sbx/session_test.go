@@ -114,11 +114,11 @@ func TestSessionHeartbeatReconnectOrder(t *testing.T) {
 	var calls atomic.Int32
 	service := &sessionTestService{
 		heartbeat: func(stream grpc.ServerStreamingServer[daemon.ServiceStatus]) error {
-			if calls.Add(1) == 1 {
-				return status.Error(codes.Unavailable, "lost connection")
-			}
 			if err := stream.Send(&daemon.ServiceStatus{Status: daemon.ServiceStatus_STARTED}); err != nil {
 				return err
+			}
+			if calls.Add(1) == 1 {
+				return status.Error(codes.Unavailable, "lost connection")
 			}
 			<-stream.Context().Done()
 			return stream.Context().Err()
@@ -131,10 +131,29 @@ func TestSessionHeartbeatReconnectOrder(t *testing.T) {
 	session.Start()
 
 	want := []ConnState{StateConnected, StateReconnecting, StateConnected}
+	var got []ConnState
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	for len(got) < len(want) {
+		select {
+		case event, ok := <-session.Events():
+			if !ok {
+				t.Fatal("events closed early")
+			}
+			switch e := event.(type) {
+			case *ConnEvent:
+				got = append(got, e.State)
+			case *ClashModeEvent:
+			default:
+				t.Fatalf("unexpected heartbeat event: %T", event)
+			}
+		case <-timer.C:
+			t.Fatalf("timed out waiting for connection events, got %v", got)
+		}
+	}
 	for i, state := range want {
-		event := nextConnEvent(t, session.Events())
-		if event.State != state {
-			t.Fatalf("event %d state = %v, want %v", i, event.State, state)
+		if got[i] != state {
+			t.Fatalf("event %d state = %v, want %v", i, got[i], state)
 		}
 	}
 }

@@ -34,16 +34,6 @@ func convertStatus(value *daemon.Status) Status {
 	}
 }
 
-var serviceStates = [...]string{"idle", "starting", "started", "stopping", "fatal"}
-
-func convertServiceStatus(value *daemon.ServiceStatus) ServiceStatus {
-	state := "idle"
-	if index := int(value.Status); index >= 0 && index < len(serviceStates) {
-		state = serviceStates[index]
-	}
-	return ServiceStatus{State: state, Error: value.ErrorMessage}
-}
-
 func convertOutbounds(values []*daemon.GroupItem) []Outbound {
 	outbounds := make([]Outbound, 0, len(values))
 	for _, value := range values {

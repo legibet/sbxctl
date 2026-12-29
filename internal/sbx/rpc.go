@@ -137,13 +137,17 @@ func recvLoop[P, T any](ctx context.Context, op string, stream grpc.ServerStream
 	}
 }
 
-func (c *Client) WatchServiceStatus(ctx context.Context, fn func(ServiceStatus) error) error {
+func (c *Client) WatchServiceStatus(ctx context.Context, fn func() error) error {
 	const op = "watch service status"
 	stream, err := c.svc.SubscribeServiceStatus(ctx, &emptypb.Empty{})
 	if err != nil {
 		return rpcError(ctx, op, err, false)
 	}
-	return recvLoop(ctx, op, stream, convertServiceStatus, fn, false)
+	return recvLoop(ctx, op, stream,
+		func(*daemon.ServiceStatus) struct{} { return struct{}{} },
+		func(struct{}) error { return fn() },
+		false,
+	)
 }
 
 // WatchStatus streams runtime status every interval; 0 lets the server use its 1s default.
