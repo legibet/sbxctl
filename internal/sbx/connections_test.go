@@ -117,3 +117,34 @@ func TestConnectionTableOrderTieBreaks(t *testing.T) {
 		t.Fatalf("closed order = %v, want [m z x]", got)
 	}
 }
+
+func TestConnectionTableClosedEdgeCases(t *testing.T) {
+	sameTime := time.Unix(500, 0)
+	table := NewConnectionTable(2, time.Second)
+	table.Apply(ConnectionBatch{Events: []ConnectionEvent{
+		{Type: ConnectionClosed, ID: "missing-nil", ClosedAt: sameTime},
+		{Type: ConnectionClosed, ID: "conn-c", Connection: &Connection{UplinkTotal: 100}, ClosedAt: sameTime},
+		{Type: ConnectionClosed, ID: "conn-a", Connection: &Connection{UplinkTotal: 200}, ClosedAt: sameTime},
+		{Type: ConnectionClosed, ID: "conn-a", Connection: &Connection{UplinkTotal: 999}, ClosedAt: sameTime.Add(time.Second)},
+		{Type: ConnectionClosed, ID: "conn-b", Connection: &Connection{}, ClosedAt: sameTime},
+	}})
+	if _, ok := table.Get("missing-nil"); ok {
+		t.Fatal("untracked nil closed event was recorded")
+	}
+	closed := table.Closed()
+	if got := []string{closed[0].ID, closed[1].ID}; !slices.Equal(got, []string{"conn-a", "conn-b"}) {
+		t.Fatalf("closed IDs = %v, want [conn-a conn-b]", got)
+	}
+	if closed[0].UplinkTotal != 200 || !closed[0].ClosedAt.Equal(sameTime) {
+		t.Fatalf("duplicate closed event overwrote connection = %#v", closed[0])
+	}
+
+	zero := NewConnectionTable(0, time.Second)
+	zero.Apply(ConnectionBatch{Events: []ConnectionEvent{
+		{Type: ConnectionNew, ID: "active-1", Connection: &Connection{CreatedAt: sameTime}},
+		{Type: ConnectionClosed, ID: "closed-1", Connection: &Connection{}, ClosedAt: sameTime},
+	}})
+	if len(zero.Active()) != 1 || len(zero.Closed()) != 0 {
+		t.Fatalf("limit=0: active=%d closed=%d, want 1, 0", len(zero.Active()), len(zero.Closed()))
+	}
+}
