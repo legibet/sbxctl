@@ -2,6 +2,7 @@ package sbx
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -63,10 +64,9 @@ func (t *ConnectionTable) Apply(batch ConnectionBatch) {
 		case ConnectionClosed:
 			connection, ok := t.active[event.ID]
 			if !ok {
-				if event.Connection == nil || t.contains(event.ID) {
+				if _, closed := t.closed[event.ID]; event.Connection == nil || closed {
 					continue
 				}
-				connection = cloneConnection(*event.Connection)
 			}
 			if event.Connection != nil {
 				connection = cloneConnection(*event.Connection)
@@ -141,9 +141,19 @@ func (t *ConnectionTable) contains(id string) bool {
 }
 
 func (t *ConnectionTable) trimClosed() {
-	closed := t.Closed()
-	for index := t.closedLimit; index < len(closed); index++ {
-		delete(t.closed, closed[index].ID)
+	if len(t.closed) <= t.closedLimit {
+		return
+	}
+	if t.closedLimit == 0 {
+		clear(t.closed)
+		return
+	}
+	ids := slices.Collect(maps.Keys(t.closed))
+	slices.SortFunc(ids, func(a, b string) int {
+		return cmp.Or(t.closed[b].ClosedAt.Compare(t.closed[a].ClosedAt), cmp.Compare(a, b))
+	})
+	for _, id := range ids[t.closedLimit:] {
+		delete(t.closed, id)
 	}
 }
 
