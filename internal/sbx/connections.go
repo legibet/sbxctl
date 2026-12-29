@@ -1,7 +1,8 @@
 package sbx
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -85,22 +86,16 @@ func (t *ConnectionTable) Apply(batch ConnectionBatch) {
 
 func (t *ConnectionTable) Active() []Connection {
 	connections := mapConnections(t.active)
-	sort.Slice(connections, func(i, j int) bool {
-		if connections[i].CreatedAt.Equal(connections[j].CreatedAt) {
-			return connections[i].ID < connections[j].ID
-		}
-		return connections[i].CreatedAt.Before(connections[j].CreatedAt)
+	slices.SortFunc(connections, func(a, b Connection) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
 	})
 	return connections
 }
 
 func (t *ConnectionTable) Closed() []Connection {
 	connections := mapConnections(t.closed)
-	sort.Slice(connections, func(i, j int) bool {
-		if connections[i].ClosedAt.Equal(connections[j].ClosedAt) {
-			return connections[i].ID < connections[j].ID
-		}
-		return connections[i].ClosedAt.After(connections[j].ClosedAt)
+	slices.SortFunc(connections, func(a, b Connection) int {
+		return cmp.Or(b.ClosedAt.Compare(a.ClosedAt), cmp.Compare(a.ID, b.ID))
 	})
 	return connections
 }

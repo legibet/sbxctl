@@ -1,8 +1,9 @@
 package ui
 
 import (
+	"cmp"
 	"context"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -162,16 +163,12 @@ func (w *connectionsWorkspace) rebuild() {
 		}
 		w.rows = filtered
 	}
-	sort.Slice(w.rows, func(i, j int) bool {
-		a, b := w.rows[i], w.rows[j]
+	slices.SortFunc(w.rows, func(a, b sbx.Connection) int {
 		order := w.compare(a, b)
-		if order == 0 {
-			return a.ID < b.ID
+		if !w.reverse {
+			order = -order
 		}
-		if w.reverse {
-			return order < 0
-		}
-		return order > 0
+		return cmp.Or(order, cmp.Compare(a.ID, b.ID))
 	})
 	w.cursor.setCount(len(w.rows))
 	for index := range w.rows {
@@ -198,33 +195,14 @@ func (w *connectionsWorkspace) stateRows() []sbx.Connection {
 func (w *connectionsWorkspace) compare(a, b sbx.Connection) int {
 	switch w.sort {
 	case connSortRate:
-		return compareInt64(a.Uplink+a.Downlink, b.Uplink+b.Downlink)
+		return cmp.Compare(a.Uplink+a.Downlink, b.Uplink+b.Downlink)
 	case connSortTotal:
-		return compareInt64(a.UplinkTotal+a.DownlinkTotal, b.UplinkTotal+b.DownlinkTotal)
+		return cmp.Compare(a.UplinkTotal+a.DownlinkTotal, b.UplinkTotal+b.DownlinkTotal)
 	default:
-		aTime, bTime := a.CreatedAt, b.CreatedAt
 		if w.state == connClosed {
-			aTime, bTime = a.ClosedAt, b.ClosedAt
+			return a.ClosedAt.Compare(b.ClosedAt)
 		}
-		switch {
-		case aTime.After(bTime):
-			return 1
-		case aTime.Before(bTime):
-			return -1
-		default:
-			return 0
-		}
-	}
-}
-
-func compareInt64(a, b int64) int {
-	switch {
-	case a > b:
-		return 1
-	case a < b:
-		return -1
-	default:
-		return 0
+		return a.CreatedAt.Compare(b.CreatedAt)
 	}
 }
 

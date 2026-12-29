@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -103,10 +104,5 @@ func (f *File) Save() error {
 }
 
 func (f *File) Names() []string {
-	names := make([]string, 0, len(f.Servers))
-	for name := range f.Servers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
+	return slices.Sorted(maps.Keys(f.Servers))
 }
