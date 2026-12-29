@@ -43,7 +43,6 @@ type (
 		Info    ServerInfo
 		Err     error
 	}
-	ServiceEvent   struct{ Status ServiceStatus }
 	StatusEvent    struct{ Status Status }
 	GroupsEvent    struct{ Groups []Group }
 	OutboundsEvent struct{ Outbounds []Outbound }
@@ -60,7 +59,6 @@ type (
 )
 
 func (*ConnEvent) sessionEvent()        {}
-func (*ServiceEvent) sessionEvent()     {}
 func (*StatusEvent) sessionEvent()      {}
 func (*GroupsEvent) sessionEvent()      {}
 func (*OutboundsEvent) sessionEvent()   {}
@@ -286,7 +284,9 @@ func (s *Session) runStream(ctx context.Context, stream Stream, id uint64) {
 			delivered = true
 			attempt = 0
 			delay = s.backoffStart
-			s.emit(event)
+			if event != nil {
+				s.emit(event)
+			}
 			return nil
 		})
 		if ctx.Err() != nil {
@@ -310,8 +310,8 @@ func (s *Session) clashMode(ctx context.Context) (ClashMode, error) {
 func (s *Session) watch(ctx context.Context, stream Stream, fn func(Event) error) error {
 	switch stream {
 	case StreamServiceStatus:
-		return s.client.WatchServiceStatus(ctx, func(status ServiceStatus) error {
-			return fn(&ServiceEvent{Status: status})
+		return s.client.WatchServiceStatus(ctx, func() error {
+			return fn(nil)
 		})
 	case StreamStatus:
 		return s.client.WatchStatus(ctx, time.Second, func(status Status) error {

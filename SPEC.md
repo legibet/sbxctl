@@ -57,7 +57,7 @@ Errors become `sbx.Error` carrying a `Kind`: Remote, Connect, Auth, Timeout, Uns
 
 One `sbx.Session` for the active server owns the `grpc.ClientConn`, a root context and every stream goroutine, and reports to the TUI through a single event channel. The CLI skips it and calls `sbx.Client` directly for a snapshot or a stream.
 
-ServiceStatus, Status, Groups and ClashMode run for the life of the session, ServiceStatus doubling as the heartbeat. Outbounds, Connections and Logs start and stop with the workspace that needs them. ClashMode stops for good on NotFound.
+ServiceStatus, Status, Groups and ClashMode run for the life of the session, with ServiceStatus serving solely as the connection heartbeat and emitting no session events. Outbounds, Connections and Logs start and stop with the workspace that needs them. ClashMode stops for good on NotFound.
 
 Each stream reconnects on its own, backing off from 1s to a 10s ceiling. An auth failure or a version mismatch moves the session to Failed without retrying. Switching servers cancels the old context, waits for its goroutines, then builds a new session and clears every workspace.
 

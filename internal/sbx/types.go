@@ -177,8 +177,3 @@ type ConnectionBatch struct {
 	Reset  bool
 	Events []ConnectionEvent
 }
-
-type ServiceStatus struct {
-	State string
-	Error string
-}
