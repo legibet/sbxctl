@@ -222,7 +222,7 @@ func (a app) View() tea.View {
 		content = lipgloss.Place(a.width, a.height, lipgloss.Center, lipgloss.Center, "terminal too small (46x14 minimum)")
 		content = exactLines(strings.Split(content, "\n"), a.width, a.height)
 	} else {
-		workspaceView := a.currentWorkspace().view()
+		var workspaceView string
 		switch a.overlay {
 		case overlayHelp:
 			workspaceView = helpOverlay(a.keys, a.currentWorkspace().bindings(), len(a.modes) > 0, a.width, a.height-3, a.theme)
@@ -231,6 +231,8 @@ func (a app) View() tea.View {
 		case overlayConnection:
 			detail := a.connections.detailView(max(1, a.width-8), max(1, a.height-7))
 			workspaceView = renderOverlay("Connection", detail, a.width, a.height-3, a.theme)
+		default:
+			workspaceView = a.currentWorkspace().view()
 		}
 		lines := []string{a.topBar(), a.tabs()}
 		lines = append(lines, strings.Split(workspaceView, "\n")...)
