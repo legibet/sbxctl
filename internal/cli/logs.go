@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 
 	"github.com/legibet/sbxctl/internal/sbx"
@@ -86,7 +87,7 @@ func filterLogs(entries []sbx.LogEntry, maxLevel sbx.LogLevel, search string) []
 	needle := strings.ToLower(search)
 	filtered := make([]sbx.LogEntry, 0, len(entries))
 	for _, entry := range entries {
-		message := sbx.StripANSI(entry.Message)
+		message := ansi.Strip(entry.Message)
 		if entry.Level <= maxLevel && strings.Contains(strings.ToLower(message), needle) {
 			filtered = append(filtered, entry)
 		}
@@ -98,7 +99,7 @@ func writeLogTable(cmd *cobra.Command, entries []sbx.LogEntry, color bool) error
 	for _, entry := range entries {
 		message := entry.Message
 		if !color {
-			message = sbx.StripANSI(message)
+			message = ansi.Strip(message)
 		}
 		if _, err := fmt.Fprintln(cmd.OutOrStdout(), message); err != nil {
 			return err
@@ -110,7 +111,7 @@ func writeLogTable(cmd *cobra.Command, entries []sbx.LogEntry, color bool) error
 func stripLogEntries(entries []sbx.LogEntry) []sbx.LogEntry {
 	stripped := make([]sbx.LogEntry, len(entries))
 	for index, entry := range entries {
-		entry.Message = sbx.StripANSI(entry.Message)
+		entry.Message = ansi.Strip(entry.Message)
 		stripped[index] = entry
 	}
 	return stripped
