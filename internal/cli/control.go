@@ -82,7 +82,7 @@ type testSnapshot struct {
 }
 
 func runTestAndWait(cmd *cobra.Command, flags *rootFlags, client *sbx.Client, tag string, wait time.Duration) error {
-	ctx, cancel := streamContext()
+	ctx, cancel := streamContext(cmd.Context())
 	defer cancel()
 	snapshots := make(chan testSnapshot, 16)
 	go func() {
@@ -118,10 +118,18 @@ func runTestAndWait(cmd *cobra.Command, flags *rootFlags, client *sbx.Client, ta
 	var groups []sbx.Group
 	var groupItems, outbounds []sbx.Outbound
 	haveGroups, haveOutbounds := false, false
+	initTimer := time.NewTimer(flags.Timeout)
+	defer initTimer.Stop()
 	for !haveGroups || !haveOutbounds {
 		var snapshot testSnapshot
 		select {
 		case snapshot = <-snapshots:
+		case <-initTimer.C:
+			op := "watch groups"
+			if haveGroups {
+				op = "watch outbounds"
+			}
+			return &sbx.Error{Kind: sbx.KindTimeout, Op: op, Err: context.DeadlineExceeded}
 		case <-ctx.Done():
 			return nil
 		}
@@ -138,6 +146,7 @@ func runTestAndWait(cmd *cobra.Command, flags *rootFlags, client *sbx.Client, ta
 			haveOutbounds = true
 		}
 	}
+	initTimer.Stop()
 
 	before := outboundMap(groupItems, outbounds)
 	tags := []string{tag}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"time"
@@ -51,7 +52,13 @@ func runGroups(cmd *cobra.Command, flags *rootFlags, watch bool, groupTag string
 	}
 	defer client.Close()
 
-	ctx, cancel := streamContext()
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if watch {
+		ctx, cancel = streamContext(cmd.Context())
+	} else {
+		ctx, cancel = snapshotContext(cmd.Context(), flags.Timeout)
+	}
 	defer cancel()
 	frames := newFrameWriter(cmd.OutOrStdout(), flags.Output == "table", watch)
 	err = client.WatchGroups(ctx, func(groups []sbx.Group) error {
@@ -148,7 +155,13 @@ func newOutboundsCommand(flags *rootFlags) *cobra.Command {
 				return err
 			}
 			defer client.Close()
-			ctx, cancel := streamContext()
+			var ctx context.Context
+			var cancel context.CancelFunc
+			if watch {
+				ctx, cancel = streamContext(cmd.Context())
+			} else {
+				ctx, cancel = snapshotContext(cmd.Context(), flags.Timeout)
+			}
 			defer cancel()
 			frames := newFrameWriter(cmd.OutOrStdout(), flags.Output == "table", watch)
 			err = client.WatchOutbounds(ctx, func(outbounds []sbx.Outbound) error {
