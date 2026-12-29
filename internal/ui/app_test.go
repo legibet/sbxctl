@@ -131,9 +131,27 @@ func TestAppViewDimensions(t *testing.T) {
 				assertViewDimensions(t, a.View().Content, size.width, size.height)
 			}
 			a.active = 1
-			for _, overlay := range []overlayKind{overlayConnection, overlayHelp, overlayServers} {
-				a.overlay = overlay
-				assertViewDimensions(t, a.View().Content, size.width, size.height)
+			overlays := []struct {
+				kind   overlayKind
+				want   string
+				absent string
+			}{
+				{kind: overlayNone, want: "example.com", absent: "╭─ Connection"},
+				{kind: overlayConnection, want: "╭─ Connection"},
+				{kind: overlayHelp, want: "╭─ Help", absent: "example.com"},
+				{kind: overlayServers, want: "╭─ Servers", absent: "example.com"},
+			}
+			for _, overlay := range overlays {
+				a.overlay = overlay.kind
+				view := a.View().Content
+				assertViewDimensions(t, view, size.width, size.height)
+				plain := ansi.Strip(view)
+				if !strings.Contains(plain, overlay.want) {
+					t.Errorf("overlay %d view missing %q", overlay.kind, overlay.want)
+				}
+				if overlay.absent != "" && strings.Contains(plain, overlay.absent) {
+					t.Errorf("overlay %d view unexpectedly contains %q", overlay.kind, overlay.absent)
+				}
 			}
 		})
 	}
