@@ -1,10 +1,10 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -313,29 +313,31 @@ func (w *proxiesWorkspace) rightItems() []sbx.Outbound {
 	} else if group != nil {
 		source = group.Items
 	}
-	items := append([]sbx.Outbound(nil), source...)
+	items := slices.Clone(source)
 	if w.reverse && w.sort == sortUpstream {
 		slices.Reverse(items)
 	} else if w.sort != sortUpstream {
-		sort.SliceStable(items, func(i, j int) bool {
-			a, b := items[i], items[j]
+		slices.SortStableFunc(items, func(a, b sbx.Outbound) int {
+			var order int
 			if w.sort == sortDelay {
 				aMissing, bMissing := a.TestedAt.IsZero(), b.TestedAt.IsZero()
 				if aMissing != bMissing {
-					return !aMissing
+					if aMissing {
+						return 1
+					}
+					return -1
 				}
 				if aMissing {
-					return false
+					return 0
 				}
-				if w.reverse {
-					return a.Delay > b.Delay
-				}
-				return a.Delay < b.Delay
+				order = cmp.Compare(a.Delay, b.Delay)
+			} else {
+				order = cmp.Compare(strings.ToLower(a.Tag), strings.ToLower(b.Tag))
 			}
 			if w.reverse {
-				return strings.ToLower(a.Tag) > strings.ToLower(b.Tag)
+				return -order
 			}
-			return strings.ToLower(a.Tag) < strings.ToLower(b.Tag)
+			return order
 		})
 	}
 	if w.filter != "" && w.focus == 1 {

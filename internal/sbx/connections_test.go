@@ -94,3 +94,26 @@ func TestConnectionTableReset(t *testing.T) {
 		t.Fatal("reset missing new connection")
 	}
 }
+
+func TestConnectionTableOrderTieBreaks(t *testing.T) {
+	t1 := time.Unix(100, 0).UTC()
+	t2 := time.Unix(200, 0).UTC()
+	table := NewConnectionTable(10, time.Second)
+	table.Apply(ConnectionBatch{Events: []ConnectionEvent{
+		{Type: ConnectionNew, ID: "c", Connection: &Connection{CreatedAt: t1}},
+		{Type: ConnectionNew, ID: "b", Connection: &Connection{CreatedAt: t2}},
+		{Type: ConnectionNew, ID: "a", Connection: &Connection{CreatedAt: t1}},
+		{Type: ConnectionClosed, ID: "z", Connection: &Connection{CreatedAt: t1}, ClosedAt: t2},
+		{Type: ConnectionClosed, ID: "x", Connection: &Connection{CreatedAt: t1}, ClosedAt: t1},
+		{Type: ConnectionClosed, ID: "m", Connection: &Connection{CreatedAt: t1}, ClosedAt: t2},
+	}})
+
+	active := table.Active()
+	if got := []string{active[0].ID, active[1].ID, active[2].ID}; !slices.Equal(got, []string{"a", "c", "b"}) {
+		t.Fatalf("active order = %v, want [a c b]", got)
+	}
+	closed := table.Closed()
+	if got := []string{closed[0].ID, closed[1].ID, closed[2].ID}; !slices.Equal(got, []string{"m", "z", "x"}) {
+		t.Fatalf("closed order = %v, want [m z x]", got)
+	}
+}

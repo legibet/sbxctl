@@ -46,6 +46,60 @@ func TestConnectionsApplySortFilterAndSelection(t *testing.T) {
 	assertConnectionOrder(t, w.rows, "charlie")
 }
 
+func TestConnectionsSortReverseAndTieBreaks(t *testing.T) {
+	now := time.Date(2026, time.September, 4, 12, 0, 0, 0, time.UTC)
+	w := newConnections(newTheme(), newKeyMap(), nil)
+	w.setSize(140, 37)
+	w.tick(now)
+	w.apply(sbx.ConnectionBatch{Reset: true, Events: []sbx.ConnectionEvent{
+		newConnectionEvent(sbx.Connection{ID: "charlie", CreatedAt: now.Add(-time.Minute), UplinkTotal: 100}),
+		newConnectionEvent(sbx.Connection{ID: "bravo", CreatedAt: now.Add(-2 * time.Minute), UplinkTotal: 500}),
+		newConnectionEvent(sbx.Connection{ID: "alpha", CreatedAt: now.Add(-time.Minute), UplinkTotal: 100}),
+		{Type: sbx.ConnectionClosed, ID: "echo", Connection: &sbx.Connection{CreatedAt: now.Add(-3 * time.Minute)}, ClosedAt: now.Add(-time.Minute)},
+		{Type: sbx.ConnectionClosed, ID: "foxtrot", Connection: &sbx.Connection{CreatedAt: now.Add(-3 * time.Minute)}, ClosedAt: now.Add(-2 * time.Minute)},
+		{Type: sbx.ConnectionClosed, ID: "delta", Connection: &sbx.Connection{CreatedAt: now.Add(-3 * time.Minute)}, ClosedAt: now.Add(-time.Minute)},
+	}})
+	w.apply(sbx.ConnectionBatch{Events: []sbx.ConnectionEvent{
+		{Type: sbx.ConnectionUpdate, ID: "charlie", UplinkDelta: 100},
+		{Type: sbx.ConnectionUpdate, ID: "alpha", UplinkDelta: 100},
+		{Type: sbx.ConnectionUpdate, ID: "bravo", UplinkDelta: 50},
+	}})
+
+	assertConnectionOrder(t, w.rows, "alpha,charlie,bravo")
+
+	w.reverse = true
+	w.rebuild()
+	assertConnectionOrder(t, w.rows, "bravo,alpha,charlie")
+
+	w.sort = connSortRate
+	w.reverse = false
+	w.rebuild()
+	assertConnectionOrder(t, w.rows, "alpha,charlie,bravo")
+
+	w.reverse = true
+	w.rebuild()
+	assertConnectionOrder(t, w.rows, "bravo,alpha,charlie")
+
+	w.sort = connSortTotal
+	w.reverse = false
+	w.rebuild()
+	assertConnectionOrder(t, w.rows, "bravo,alpha,charlie")
+
+	w.reverse = true
+	w.rebuild()
+	assertConnectionOrder(t, w.rows, "alpha,charlie,bravo")
+
+	w.state = connClosed
+	w.sort = connSortTime
+	w.reverse = false
+	w.rebuild()
+	assertConnectionOrder(t, w.rows, "delta,echo,foxtrot")
+
+	w.reverse = true
+	w.rebuild()
+	assertConnectionOrder(t, w.rows, "foxtrot,delta,echo")
+}
+
 // The table is truncated to the terminal width when it is drawn, so columns
 // that overflow disappear silently. Check the widths themselves instead.
 func TestConnectionColumnsDropByPriority(t *testing.T) {
