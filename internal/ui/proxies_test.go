@@ -116,3 +116,96 @@ func TestProxiesSortStabilityAndReverse(t *testing.T) {
 		t.Fatalf("reverse delay order = %v", got)
 	}
 }
+
+func TestProxiesURLTestTracking(t *testing.T) {
+	t0 := time.Unix(1_700_000_100, 600_000_000)
+	w := newProxies(newTheme(), newKeyMap(), &sbx.Client{})
+	w.setSize(120, 20)
+	w.tick(t0)
+	w.setGroups([]sbx.Group{
+		{Tag: "group-a", Type: "selector", Items: []sbx.Outbound{
+			{Tag: "same-sec", Type: "vmess", Delay: 80, TestedAt: time.Unix(1_700_000_099, 0)},
+			{Tag: "lagging", Type: "trojan", Delay: 60, TestedAt: time.Unix(1_700_000_040, 0)},
+			{Tag: "vanished", Type: "ss", Delay: 50, TestedAt: time.Unix(1_700_000_090, 0)},
+			{Tag: "silent", Type: "direct"},
+		}},
+		{Tag: "group-b", Type: "urltest", Items: []sbx.Outbound{
+			{Tag: "later", Type: "vmess"},
+		}},
+	})
+
+	// Trigger test for group-a at t0 (with nanosecond precision).
+	if cmd := w.testCurrentGroup(); cmd == nil {
+		t.Fatal("testCurrentGroup() returned nil cmd")
+	}
+	if view := ansi.Strip(w.view()); !strings.Contains(view, "testing") {
+		t.Fatalf("expected testing indicator after triggering group test:\n%s", view)
+	}
+
+	// Overlapping trigger for group-b 4 seconds later.
+	w.tick(t0.Add(4 * time.Second))
+	w.left.index = 1
+	if cmd := w.testCurrentGroup(); cmd == nil {
+		t.Fatal("testCurrentGroup() for group-b returned nil cmd")
+	}
+	w.left.index = 0
+
+	// Snapshot arrives with:
+	// - same-sec: whole-second TestedAt equal to floor(t0) (< nanosecond t0, > baseline 099)
+	// - lagging: server clock 59s behind client, but newer than baseline 040
+	// - vanished: prior TestedAt cleared to zero (failed test)
+	// - silent and later: still no server update
+	w.setGroups([]sbx.Group{
+		{Tag: "group-a", Type: "selector", Items: []sbx.Outbound{
+			{Tag: "same-sec", Type: "vmess", Delay: 25, TestedAt: time.Unix(1_700_000_100, 0)},
+			{Tag: "lagging", Type: "trojan", Delay: 35, TestedAt: time.Unix(1_700_000_041, 0)},
+			{Tag: "vanished", Type: "ss"},
+			{Tag: "silent", Type: "direct"},
+		}},
+		{Tag: "group-b", Type: "urltest", Items: []sbx.Outbound{
+			{Tag: "later", Type: "vmess"},
+		}},
+	})
+
+	for _, tag := range []string{"same-sec", "lagging", "vanished"} {
+		if w.tests.Pending(tag) {
+			t.Fatalf("Pending(%q) = true after resolving snapshot", tag)
+		}
+	}
+	if !w.tests.Pending("silent") || !w.tests.Pending("later") {
+		t.Fatalf("expected silent and later to stay pending: silent=%v later=%v", w.tests.Pending("silent"), w.tests.Pending("later"))
+	}
+	view := ansi.Strip(w.view())
+	if !strings.Contains(view, "25ms") || !strings.Contains(view, "35ms") {
+		t.Fatalf("expected updated delays in view:\n%s", view)
+	}
+
+	// At t0+10s, "silent" expires while overlapping "later" still has 4s left.
+	w.tick(t0.Add(10 * time.Second))
+	if w.tests.Pending("silent") {
+		t.Fatal("Pending(\"silent\") = true after 10s expiry")
+	}
+	if !w.tests.Pending("later") {
+		t.Fatal("Pending(\"later\") = false before its own 10s expiry")
+	}
+
+	// At t0+14s, "later" expires as well.
+	w.tick(t0.Add(14 * time.Second))
+	if w.tests.Pending("later") {
+		t.Fatal("Pending(\"later\") = true after its 10s expiry")
+	}
+
+	// Single-outbound testFocused followed by reset clears pending state.
+	w.focus = 1
+	w.right.index = 0
+	if cmd := w.testFocused(); cmd == nil {
+		t.Fatal("testFocused() returned nil cmd")
+	}
+	if !w.tests.Pending("same-sec") {
+		t.Fatal("Pending(\"same-sec\") = false after testFocused()")
+	}
+	w.reset()
+	if w.tests.Pending("same-sec") {
+		t.Fatal("Pending(\"same-sec\") = true after reset()")
+	}
+}

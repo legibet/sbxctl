@@ -35,58 +35,97 @@ type TestResult struct {
 	Delay int       `json:"delay,omitempty"`
 }
 
+type trackedTest struct {
+	result   TestResult
+	baseline time.Time
+	deadline time.Time
+}
+
 type TestTracker struct {
-	results   []TestResult
-	hadRecord map[string]bool
-	startedAt time.Time
-	deadline  time.Time
+	entries []trackedTest
+	byTag   map[string]int
 }
 
 func NewTestTracker(tags []string, before map[string]Outbound, startedAt time.Time, timeout time.Duration) *TestTracker {
-	results := make([]TestResult, len(tags))
-	hadRecord := make(map[string]bool, len(tags))
-	for index, tag := range tags {
-		results[index] = TestResult{Tag: tag, State: TestPending}
-		hadRecord[tag] = !before[tag].TestedAt.IsZero()
+	tracker := &TestTracker{
+		entries: make([]trackedTest, 0, len(tags)),
+		byTag:   make(map[string]int, len(tags)),
 	}
-	return &TestTracker{
-		results:   results,
-		hadRecord: hadRecord,
-		startedAt: startedAt,
-		deadline:  startedAt.Add(timeout),
+	for _, tag := range tags {
+		tracker.Track(tag, before[tag].TestedAt, startedAt, timeout)
 	}
+	return tracker
+}
+
+func (t *TestTracker) Track(tag string, baseline, startedAt time.Time, timeout time.Duration) {
+	entry := trackedTest{
+		result:   TestResult{Tag: tag, State: TestPending},
+		baseline: baseline,
+		deadline: startedAt.Add(timeout),
+	}
+	if index, ok := t.byTag[tag]; ok {
+		t.entries[index] = entry
+		return
+	}
+	if t.byTag == nil {
+		t.byTag = make(map[string]int)
+	}
+	t.byTag[tag] = len(t.entries)
+	t.entries = append(t.entries, entry)
 }
 
 func (t *TestTracker) Observe(items []Outbound, now time.Time) {
+	if t.Done() {
+		return
+	}
 	byTag := make(map[string]Outbound, len(items))
 	for _, item := range items {
 		byTag[item.Tag] = item
 	}
-	for index := range t.results {
-		result := &t.results[index]
-		if result.State != TestPending {
+	for index := range t.entries {
+		entry := &t.entries[index]
+		if entry.result.State != TestPending {
 			continue
 		}
-		if item, ok := byTag[result.Tag]; ok {
-			if item.TestedAt.After(t.startedAt) {
-				result.State = TestOK
-				result.Delay = item.Delay
+		if item, ok := byTag[entry.result.Tag]; ok {
+			if !item.TestedAt.IsZero() && (entry.baseline.IsZero() || item.TestedAt.After(entry.baseline)) {
+				entry.result.State = TestOK
+				entry.result.Delay = item.Delay
 				continue
 			}
-			if t.hadRecord[result.Tag] && item.TestedAt.IsZero() {
-				result.State = TestFailed
+			if !entry.baseline.IsZero() && item.TestedAt.IsZero() {
+				entry.result.State = TestFailed
 				continue
 			}
 		}
-		if !now.Before(t.deadline) {
-			result.State = TestTimeout
+		if !now.Before(entry.deadline) {
+			entry.result.State = TestTimeout
 		}
 	}
 }
 
+func (t *TestTracker) Expire(now time.Time) {
+	for index := range t.entries {
+		entry := &t.entries[index]
+		if entry.result.State == TestPending && !now.Before(entry.deadline) {
+			entry.result.State = TestTimeout
+		}
+	}
+}
+
+func (t *TestTracker) Pending(tag string) bool {
+	index, ok := t.byTag[tag]
+	return ok && t.entries[index].result.State == TestPending
+}
+
+func (t *TestTracker) Reset() {
+	t.entries = nil
+	t.byTag = nil
+}
+
 func (t *TestTracker) Done() bool {
-	for _, result := range t.results {
-		if result.State == TestPending {
+	for _, entry := range t.entries {
+		if entry.result.State == TestPending {
 			return false
 		}
 	}
@@ -94,5 +133,9 @@ func (t *TestTracker) Done() bool {
 }
 
 func (t *TestTracker) Results() []TestResult {
-	return append([]TestResult(nil), t.results...)
+	results := make([]TestResult, len(t.entries))
+	for index, entry := range t.entries {
+		results[index] = entry.result
+	}
+	return results
 }

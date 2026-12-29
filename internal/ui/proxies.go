@@ -22,6 +22,8 @@ const (
 	sortUpstream proxySort = "upstream"
 	sortName     proxySort = "name"
 	sortDelay    proxySort = "delay"
+
+	proxyTestTimeout = 10 * time.Second
 )
 
 type proxiesWorkspace struct {
@@ -38,18 +40,17 @@ type proxiesWorkspace struct {
 	sort      proxySort
 	reverse   bool
 	filter    string
-	pending   map[string]time.Time
+	tests     sbx.TestTracker
 	now       time.Time
 }
 
 func newProxies(t theme, keys keyMap, client *sbx.Client) proxiesWorkspace {
 	return proxiesWorkspace{
-		theme:   t,
-		keys:    keys,
-		client:  client,
-		sort:    sortUpstream,
-		pending: make(map[string]time.Time),
-		now:     time.Now(),
+		theme:  t,
+		keys:   keys,
+		client: client,
+		sort:   sortUpstream,
+		now:    time.Now(),
 	}
 }
 
@@ -64,13 +65,19 @@ func (w *proxiesWorkspace) setClient(client *sbx.Client) { w.client = client }
 
 func (w *proxiesWorkspace) setGroups(groups []sbx.Group) {
 	w.groups = groups
-	w.finishPendingGroups(groups)
+	if !w.tests.Done() {
+		var items []sbx.Outbound
+		for _, group := range groups {
+			items = append(items, group.Items...)
+		}
+		w.tests.Observe(items, w.now)
+	}
 	w.updateCounts()
 }
 
 func (w *proxiesWorkspace) setOutbounds(outbounds []sbx.Outbound) {
 	w.outbounds = outbounds
-	w.finishPending(outbounds)
+	w.tests.Observe(outbounds, w.now)
 	w.updateCounts()
 }
 
@@ -81,7 +88,7 @@ func (w *proxiesWorkspace) reset() {
 	w.right = cursor{height: max(0, w.height-1)}
 	w.focus = 0
 	w.filter = ""
-	w.pending = make(map[string]time.Time)
+	w.tests.Reset()
 }
 
 func (w *proxiesWorkspace) setFilter(text string) {
@@ -265,7 +272,7 @@ func (w *proxiesWorkspace) rightView(width int) string {
 		}
 		line := marker + cell(name, nameWidth, false) +
 			w.theme.dimText.Render(cell(outbound.Type, typeWidth, false)) +
-			cell(delayCell(w.theme, outbound, w.isPending(outbound.Tag)), delayWidth, true)
+			cell(delayCell(w.theme, outbound, w.tests.Pending(outbound.Tag)), delayWidth, true)
 		if agoWidth > 0 {
 			line += cell(agoCell(w.theme, outbound, w.now), agoWidth, true)
 		}
@@ -403,11 +410,7 @@ func (w *proxiesWorkspace) filterSummary() string {
 
 func (w *proxiesWorkspace) tick(now time.Time) {
 	w.now = now
-	for tag, triggeredAt := range w.pending {
-		if !now.Before(triggeredAt.Add(10 * time.Second)) {
-			delete(w.pending, tag)
-		}
-	}
+	w.tests.Expire(now)
 }
 
 func (w *proxiesWorkspace) selectOutbound() tea.Cmd {
@@ -436,7 +439,7 @@ func (w *proxiesWorkspace) testFocused() tea.Cmd {
 		return nil
 	}
 	outbound := items[min(w.right.index, len(items)-1)]
-	w.pending[outbound.Tag] = w.now
+	w.tests.Track(outbound.Tag, outbound.TestedAt, w.now, proxyTestTimeout)
 	return urlTestCmd(w.client, outbound.Tag)
 }
 
@@ -449,7 +452,7 @@ func (w *proxiesWorkspace) testCurrentGroup() tea.Cmd {
 		return nil
 	}
 	for _, item := range group.Items {
-		w.pending[item.Tag] = w.now
+		w.tests.Track(item.Tag, item.TestedAt, w.now, proxyTestTimeout)
 	}
 	return urlTestCmd(w.client, group.Tag)
 }
@@ -461,25 +464,6 @@ func urlTestCmd(client *sbx.Client, tag string) tea.Cmd {
 		err := client.URLTest(ctx, tag)
 		return actionMsg{notice: "url test triggered", err: err}
 	}
-}
-
-func (w *proxiesWorkspace) finishPendingGroups(groups []sbx.Group) {
-	for _, group := range groups {
-		w.finishPending(group.Items)
-	}
-}
-
-func (w *proxiesWorkspace) finishPending(items []sbx.Outbound) {
-	for _, item := range items {
-		if triggeredAt, ok := w.pending[item.Tag]; ok && item.TestedAt.After(triggeredAt) {
-			delete(w.pending, item.Tag)
-		}
-	}
-}
-
-func (w *proxiesWorkspace) isPending(tag string) bool {
-	_, ok := w.pending[tag]
-	return ok
 }
 
 func (w *proxiesWorkspace) sortArrow() string {
