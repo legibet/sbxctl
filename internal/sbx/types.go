@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/charmbracelet/x/ansi"
 )
 
 type Version struct {
@@ -123,10 +121,6 @@ type LogEntry struct {
 type LogBatch struct {
 	Reset   bool
 	Entries []LogEntry
-}
-
-func StripANSI(s string) string {
-	return ansi.Strip(s)
 }
 
 type Process struct {

@@ -100,7 +100,7 @@ func (w *logsWorkspace) rebuild() {
 }
 
 func (w *logsWorkspace) matches(entry sbx.LogEntry) bool {
-	return entry.Level <= w.level && strings.Contains(strings.ToLower(sbx.StripANSI(entry.Message)), strings.ToLower(w.filter))
+	return entry.Level <= w.level && strings.Contains(strings.ToLower(ansi.Strip(entry.Message)), strings.ToLower(w.filter))
 }
 
 func (w *logsWorkspace) setDefaultLevel(level sbx.LogLevel) {
@@ -217,7 +217,7 @@ func (w *logsWorkspace) view() string {
 	for position := start; position < end; position++ {
 		message := w.rows[position].Message
 		if w.filter != "" {
-			message = fitLine(ansi.Truncate(sbx.StripANSI(message), w.width, ""), w.width)
+			message = fitLine(ansi.Truncate(ansi.Strip(message), w.width, ""), w.width)
 			if position == w.cursor.index {
 				message = highlightMatches(message, w.filter, w.theme.focusedRow, w.theme.accentText.Reverse(true))
 			} else {
