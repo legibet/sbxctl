@@ -73,17 +73,21 @@ type streamRun struct {
 }
 
 type Session struct {
-	client *Client
-	ctx    context.Context
-	cancel context.CancelFunc
-	events chan Event
+	client        *Client
+	ctx           context.Context
+	cancel        context.CancelFunc
+	streamsCtx    context.Context
+	streamsCancel context.CancelFunc
+	events        chan Event
 
 	startOnce sync.Once
 	closeOnce sync.Once
 	wg        sync.WaitGroup
+	connMu    sync.Mutex
 
 	mu           sync.Mutex
 	closed       bool
+	failed       bool
 	connected    bool
 	optional     map[Stream]bool
 	streams      map[Stream]streamRun
@@ -103,16 +107,19 @@ func NewSession(ep Endpoint) (*Session, error) {
 
 func newSession(client *Client) *Session {
 	ctx, cancel := context.WithCancel(context.Background())
+	streamsCtx, streamsCancel := context.WithCancel(ctx)
 	return &Session{
-		client:       client,
-		ctx:          ctx,
-		cancel:       cancel,
-		events:       make(chan Event, 64),
-		optional:     make(map[Stream]bool),
-		streams:      make(map[Stream]streamRun),
-		wake:         make(chan struct{}),
-		backoffStart: time.Second,
-		backoffMax:   10 * time.Second,
+		client:        client,
+		ctx:           ctx,
+		cancel:        cancel,
+		streamsCtx:    streamsCtx,
+		streamsCancel: streamsCancel,
+		events:        make(chan Event, 64),
+		optional:      make(map[Stream]bool),
+		streams:       make(map[Stream]streamRun),
+		wake:          make(chan struct{}),
+		backoffStart:  time.Second,
+		backoffMax:    10 * time.Second,
 	}
 }
 
@@ -154,7 +161,7 @@ func (s *Session) SetStream(stream Stream, enabled bool) {
 		}
 		return
 	}
-	if s.connected {
+	if s.connected && !s.failed && !s.closed {
 		s.startStreamLocked(stream)
 	}
 }
@@ -171,11 +178,49 @@ func (s *Session) Close() {
 		s.mu.Lock()
 		s.closed = true
 		s.mu.Unlock()
+		s.streamsCancel()
 		s.cancel()
 		s.wg.Wait()
 		close(s.events)
 		s.client.Close()
 	})
+}
+
+func isFatalError(err error) bool {
+	kind := KindOf(err)
+	return kind == KindAuth || kind == KindIncompatible
+}
+
+func (s *Session) isFailed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failed
+}
+
+func (s *Session) fail(err error) {
+	s.mu.Lock()
+	if s.failed || s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.failed = true
+	s.connected = false
+	s.streamsCancel()
+	s.mu.Unlock()
+
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	s.emit(&ConnEvent{State: StateFailed, Err: err})
+}
+
+func (s *Session) emitStreamConn(ctx context.Context, event *ConnEvent) bool {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	if ctx.Err() != nil || s.isFailed() {
+		return false
+	}
+	s.emit(event)
+	return true
 }
 
 func (s *Session) connectLoop() {
@@ -187,13 +232,15 @@ func (s *Session) connectLoop() {
 		if err == nil {
 			s.emit(&ConnEvent{State: StateConnected, Info: info})
 			s.mu.Lock()
-			s.connected = true
-			for _, stream := range []Stream{StreamServiceStatus, StreamStatus, StreamGroups, StreamClashMode} {
-				s.startStreamLocked(stream)
-			}
-			for _, stream := range []Stream{StreamOutbounds, StreamConnections, StreamLogs} {
-				if s.optional[stream] {
+			if !s.closed {
+				s.connected = true
+				for _, stream := range []Stream{StreamServiceStatus, StreamStatus, StreamGroups, StreamClashMode} {
 					s.startStreamLocked(stream)
+				}
+				for _, stream := range []Stream{StreamOutbounds, StreamConnections, StreamLogs} {
+					if s.optional[stream] {
+						s.startStreamLocked(stream)
+					}
 				}
 			}
 			s.mu.Unlock()
@@ -202,8 +249,8 @@ func (s *Session) connectLoop() {
 		if s.ctx.Err() != nil {
 			return
 		}
-		if kind := KindOf(err); kind == KindAuth || kind == KindIncompatible {
-			s.emit(&ConnEvent{State: StateFailed, Err: err})
+		if isFatalError(err) {
+			s.fail(err)
 			return
 		}
 		attempt++
@@ -234,10 +281,10 @@ func (s *Session) serverInfo(ctx context.Context) (ServerInfo, error) {
 }
 
 func (s *Session) startStreamLocked(stream Stream) {
-	if _, ok := s.streams[stream]; ok || s.ctx.Err() != nil {
+	if _, ok := s.streams[stream]; ok || s.failed || s.closed || s.streamsCtx.Err() != nil {
 		return
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
+	ctx, cancel := context.WithCancel(s.streamsCtx)
 	s.nextStreamID++
 	id := s.nextStreamID
 	s.streams[stream] = streamRun{id: id, cancel: cancel}
@@ -279,7 +326,9 @@ func (s *Session) runStream(ctx context.Context, stream Stream, id uint64) {
 				if err != nil {
 					return err
 				}
-				s.emit(&ConnEvent{State: StateConnected, Info: info})
+				if !s.emitStreamConn(ctx, &ConnEvent{State: StateConnected, Info: info}) {
+					return context.Canceled
+				}
 			}
 			delivered = true
 			attempt = 0
@@ -289,7 +338,7 @@ func (s *Session) runStream(ctx context.Context, stream Stream, id uint64) {
 			}
 			return nil
 		})
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || s.isFailed() {
 			return
 		}
 		if err == nil {
@@ -343,7 +392,11 @@ func (s *Session) watch(ctx context.Context, stream Stream, fn func(Event) error
 }
 
 func (s *Session) retryStream(ctx context.Context, stream Stream, attempt *int, delay *time.Duration, err error) bool {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || s.isFailed() {
+		return false
+	}
+	if isFatalError(err) {
+		s.fail(err)
 		return false
 	}
 	if KindOf(err) == KindUnsupported {
@@ -352,7 +405,9 @@ func (s *Session) retryStream(ctx context.Context, stream Stream, attempt *int, 
 	}
 	(*attempt)++
 	if stream == StreamServiceStatus {
-		s.emit(&ConnEvent{State: StateReconnecting, Attempt: *attempt, Err: err})
+		if !s.emitStreamConn(ctx, &ConnEvent{State: StateReconnecting, Attempt: *attempt, Err: err}) {
+			return false
+		}
 	}
 	if !s.wait(ctx, *delay) {
 		return false
