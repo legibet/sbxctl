@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/legibet/sbxctl/internal/sbx"
@@ -53,4 +54,39 @@ func TestLogsLevelPauseLatestAndFilter(t *testing.T) {
 
 func keyPress(code rune) tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: code, Text: string(code)}
+}
+
+func TestHighlightMatchesUnicode(t *testing.T) {
+	normal := lipgloss.NewStyle().Faint(true)
+	match := lipgloss.NewStyle().Bold(true)
+
+	tests := []struct {
+		text, search, want string
+	}{
+		{"Ⱥfoo", "foo", normal.Render("Ⱥ") + match.Render("foo")},
+		{"100K temp", "k", normal.Render("100") + match.Render("K") + normal.Render(" temp")},
+		{"İstanbul info", "i", match.Render("İ") + normal.Render("stanbul ") + match.Render("i") + normal.Render("nfo")},
+		{"kelvin", "K", match.Render("k") + normal.Render("elvin")},
+		{"ȺaKaA", "a", normal.Render("Ⱥ") + match.Render("a") + normal.Render("K") + match.Render("a") + match.Render("A")},
+		{"\xfffoo\xfe", "foo", normal.Render("\uFFFD") + match.Render("foo") + normal.Render("\uFFFD")},
+		{"ȺKİ", "", normal.Render("ȺKİ")},
+		{"ȺKİ", "zzz", normal.Render("ȺKİ")},
+	}
+	for _, tc := range tests {
+		if got := highlightMatches(tc.text, tc.search, normal, match); got != tc.want {
+			t.Errorf("highlightMatches(%q, %q) = %q, want %q", tc.text, tc.search, got, tc.want)
+		}
+	}
+
+	w := newLogs(newTheme(), newKeyMap(), nil)
+	w.setSize(80, 10)
+	w.apply(sbx.LogBatch{Reset: true, Entries: []sbx.LogEntry{
+		{Level: sbx.LevelInfo, Message: "Ⱥ hit K hit İ"},
+		{Level: sbx.LevelInfo, Message: "\xff hit tail"},
+	}})
+	w.setFilter("hit")
+	view := w.view()
+	if !strings.Contains(view, w.theme.accentText.Render("hit")) || !strings.Contains(view, w.theme.accentText.Reverse(true).Render("hit")) {
+		t.Fatalf("filtered view missing highlights: %q", view)
+	}
 }

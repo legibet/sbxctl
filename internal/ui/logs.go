@@ -2,9 +2,11 @@ package ui
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -245,19 +247,37 @@ func (w *logsWorkspace) levelCount() int {
 }
 
 func highlightMatches(text, search string, normal, match lipgloss.Style) string {
-	lowerText := strings.ToLower(text)
-	lowerSearch := strings.ToLower(search)
+	needle := []rune(strings.ToLower(search))
+	if len(needle) == 0 {
+		return normal.Render(text)
+	}
+	orig := []rune(text)
+	lower := make([]rune, len(orig))
+	for i, r := range orig {
+		lower[i] = unicode.ToLower(r)
+	}
 	var highlighted strings.Builder
-	for len(lowerText) > 0 {
-		index := strings.Index(lowerText, lowerSearch)
+	for pos := 0; pos < len(orig); {
+		index := indexRunes(lower[pos:], needle)
 		if index < 0 {
-			highlighted.WriteString(normal.Render(text))
+			highlighted.WriteString(normal.Render(string(orig[pos:])))
 			break
 		}
-		highlighted.WriteString(normal.Render(text[:index]))
-		highlighted.WriteString(match.Render(text[index : index+len(search)]))
-		text = text[index+len(search):]
-		lowerText = lowerText[index+len(lowerSearch):]
+		if index > 0 {
+			highlighted.WriteString(normal.Render(string(orig[pos : pos+index])))
+		}
+		end := pos + index + len(needle)
+		highlighted.WriteString(match.Render(string(orig[pos+index : end])))
+		pos = end
 	}
 	return highlighted.String()
+}
+
+func indexRunes(s, sub []rune) int {
+	for i := 0; i <= len(s)-len(sub); i++ {
+		if slices.Equal(s[i:i+len(sub)], sub) {
+			return i
+		}
+	}
+	return -1
 }
