@@ -219,14 +219,14 @@ func (w *logsWorkspace) view() string {
 	for position := start; position < end; position++ {
 		message := w.rows[position].Message
 		if w.filter != "" {
-			message = fitLine(ansi.Truncate(ansi.Strip(message), w.width, ""), w.width)
+			message = fitLine(ansi.Strip(message), w.width)
 			if position == w.cursor.index {
 				message = highlightMatches(message, w.filter, w.theme.focusedRow, w.theme.accentText.Reverse(true))
 			} else {
 				message = highlightMatches(message, w.filter, lipgloss.NewStyle(), w.theme.accentText)
 			}
 		} else {
-			message = fitLine(ansi.Truncate(message, w.width, ""), w.width)
+			message = fitLine(message, w.width)
 			if position == w.cursor.index {
 				message = w.theme.focusedRow.Render(ansi.Strip(message))
 			}
