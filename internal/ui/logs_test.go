@@ -90,3 +90,40 @@ func TestHighlightMatchesUnicode(t *testing.T) {
 		t.Fatalf("filtered view missing highlights: %q", view)
 	}
 }
+
+func TestLogsMultilineMessages(t *testing.T) {
+	w := newLogs(newTheme(), newKeyMap(), nil)
+	w.setSize(60, 8)
+	w.apply(sbx.LogBatch{Reset: true, Entries: []sbx.LogEntry{
+		{Level: sbx.LevelInfo, Message: "\x1b[32mINFO[1]\x1b[0m alpha\r\nbeta"},
+		{Level: sbx.LevelWarn, Message: "WARN[2] gamma\ndelta"},
+		{Level: sbx.LevelError, Message: "ERROR[3] epsilon\rzeta"},
+	}})
+
+	// Unfiltered view: exact dimensions, no raw CR, flattened single-line messages.
+	unfiltered := w.view()
+	assertViewDimensions(t, unfiltered, 60, 8)
+	if strings.Contains(unfiltered, "\r") {
+		t.Fatalf("unfiltered logs view contains raw CR: %q", unfiltered)
+	}
+	plain := ansi.Strip(unfiltered)
+	for _, want := range []string{"INFO[1] alpha beta", "WARN[2] gamma delta", "ERROR[3] epsilon zeta"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("unfiltered logs view missing %q in:\n%s", want, plain)
+		}
+	}
+
+	// Filtered view: exact dimensions, no raw CR, flattened and highlighted matches.
+	w.setFilter("beta")
+	filtered := w.view()
+	assertViewDimensions(t, filtered, 60, 8)
+	if strings.Contains(filtered, "\r") {
+		t.Fatalf("filtered logs view contains raw CR: %q", filtered)
+	}
+	if !strings.Contains(filtered, w.theme.accentText.Reverse(true).Render("beta")) {
+		t.Errorf("filtered logs view missing highlighted match: %q", filtered)
+	}
+	if !strings.Contains(ansi.Strip(filtered), "INFO[1] alpha beta") {
+		t.Errorf("filtered logs view missing flattened line: %q", ansi.Strip(filtered))
+	}
+}

@@ -65,8 +65,8 @@ func TestSessionEventsRouteToWorkspaces(t *testing.T) {
 		newConnectionEvent(sbx.Connection{ID: "connection"}),
 	}}})
 	a.applySessionEvent(&sbx.LogsEvent{Batch: sbx.LogBatch{Reset: true, Entries: []sbx.LogEntry{{Level: sbx.LevelDebug, Message: "debug"}}}})
-	if len(a.connections.rows) != 1 || a.logs.buffer.Len() != 1 {
-		t.Fatalf("routed rows = connections %d, logs %d", len(a.connections.rows), a.logs.buffer.Len())
+	if len(a.connections.rows) != 1 || len(a.logs.buffer.Entries()) != 1 {
+		t.Fatalf("routed rows = connections %d, logs %d", len(a.connections.rows), len(a.logs.buffer.Entries()))
 	}
 
 	unavailable := errors.New("unsupported")
@@ -253,6 +253,91 @@ func TestFocusedFilterRoutesPasteToWorkspaces(t *testing.T) {
 				t.Fatalf("filters[%d] = %q, want %q", tc.active, a.filters[tc.active], tc.pasted)
 			}
 			tc.checkWork(t, a)
+		})
+	}
+}
+
+func TestAppViewMultilineInput(t *testing.T) {
+	sizes := []struct{ width, height int }{{80, 14}, {46, 14}}
+	for _, size := range sizes {
+		t.Run(strconv.Itoa(size.width)+"x"+strconv.Itoa(size.height), func(t *testing.T) {
+			a := newApp(sbx.Endpoint{URL: "http://127.0.0.1:9090"}, "home", &config.File{Servers: map[string]config.Server{}}, nil)
+			a.overlay = overlayNone
+			a.info = sbx.ServerInfo{Version: sbx.Version{Version: "1.14.0\r\nextra", APIVersion: 4}, StartedAt: time.Now().Add(-time.Hour)}
+			a.connState = sbx.StateConnected
+			a.status = sbx.Status{TrafficAvailable: true, Uplink: 1000, Downlink: 2000, ConnectionsIn: 1}
+			a.mode = "rule\nmode"
+			a.width, a.height = size.width, size.height
+			a.resizeWorkspaces()
+
+			a.proxies.setGroups([]sbx.Group{{
+				Tag: "proxy\r\ngroup", Type: "selector\ntype", Selectable: true, Selected: "hk-01\rnext",
+				Items: []sbx.Outbound{{Tag: "hk-01\rnext", Type: "shadowsocks\nline", Delay: 142, TestedAt: time.Now().Add(-time.Minute)}},
+			}})
+			now := time.Now()
+			a.connections.apply(sbx.ConnectionBatch{Reset: true, Events: []sbx.ConnectionEvent{
+				newConnectionEvent(sbx.Connection{
+					ID: "0123456789abcdef", Inbound: "mixed\nin", InboundType: "mixed", Network: "tcp",
+					Source: "127.0.0.1:12345\r", Destination: "1.1.1.1:443", Domain: "example.com\r\nsecond",
+					Rule: "domain_suffix\nrule", Outbound: "proxy\rout", OutboundType: "selector",
+					CreatedAt: now.Add(-time.Minute), Uplink: 1000, Downlink: 2000,
+					UplinkTotal: 3000, DownlinkTotal: 4000, Chain: []string{"proxy", "hk-01"},
+				}),
+			}})
+			a.logs.apply(sbx.LogBatch{Reset: true, Entries: []sbx.LogEntry{
+				{Level: sbx.LevelInfo, Message: "\x1b[32mINFO[1]\x1b[0m line one\r\nline two\rline three"},
+			}})
+
+			for active := range 3 {
+				a.active = active
+				view := a.View().Content
+				assertViewDimensions(t, view, size.width, size.height)
+				if strings.Contains(view, "\r") {
+					t.Errorf("workspace %d view contains raw CR: %q", active, view)
+				}
+				if !strings.Contains(ansi.Strip(view), "? help") {
+					t.Errorf("workspace %d view missing ? help footer", active)
+				}
+			}
+
+			// Narrow-mode proxy right pane (outbounds) with multiline tags.
+			a.active = 0
+			a.proxies.focus = 1
+			view := a.View().Content
+			assertViewDimensions(t, view, size.width, size.height)
+			if strings.Contains(view, "\r") {
+				t.Errorf("proxies right pane view contains raw CR: %q", view)
+			}
+			if !strings.Contains(ansi.Strip(view), "? help") {
+				t.Errorf("proxies right pane view missing ? help footer")
+			}
+
+			// Confirmation prompt must stay visible over multiline log entries.
+			a.active = 2
+			model, _ := a.Update(confirmMsg{question: "Clear logs?", action: nil})
+			a = asApp(t, model)
+			view = a.View().Content
+			assertViewDimensions(t, view, size.width, size.height)
+			if strings.Contains(view, "\r") {
+				t.Errorf("confirm view contains raw CR: %q", view)
+			}
+			if !strings.Contains(ansi.Strip(view), "Clear logs? (y/n)") {
+				t.Errorf("confirm view missing Clear logs? (y/n) footer")
+			}
+			a.confirm = nil
+
+			// Multiline connErr in topBar and multiline notice in footer.
+			a.connState = sbx.StateFailed
+			a.connErr = errors.New("dial failed\r\nconnection refused\rretry")
+			a.notice = notice{text: "action failed\r\nsecond line\rthird", danger: true}
+			view = a.View().Content
+			assertViewDimensions(t, view, size.width, size.height)
+			if strings.Contains(view, "\r") {
+				t.Errorf("error/notice view contains raw CR: %q", view)
+			}
+			if !strings.Contains(ansi.Strip(view), "? help") {
+				t.Errorf("error/notice view missing ? help footer")
+			}
 		})
 	}
 }

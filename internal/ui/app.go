@@ -519,13 +519,13 @@ func (a app) topBar() string {
 	var state string
 	switch a.connState {
 	case sbx.StateConnected:
-		state = a.theme.badgeOK.Render("●") + " " + a.info.Version.Version
+		state = a.theme.badgeOK.Render("●") + " " + singleLine(a.info.Version.Version)
 	case sbx.StateReconnecting:
 		state = a.theme.badgeWarn.Render("●") + " reconnecting (" + strconv.Itoa(a.connAttempt) + ")"
 	case sbx.StateFailed:
 		message := "failed"
 		if a.connErr != nil {
-			message = a.connErr.Error()
+			message = singleLine(a.connErr.Error())
 		}
 		state = a.theme.badgeBad.Render("●") + " " + message
 	default:
@@ -537,12 +537,12 @@ func (a app) topBar() string {
 		optional = append(optional, "up "+sbx.FormatDuration(time.Since(a.info.StartedAt)))
 	}
 	if a.mode != "" {
-		optional = append(optional, a.mode)
+		optional = append(optional, singleLine(a.mode))
 	}
 	if a.status.TrafficAvailable {
 		optional = append(optional, "↑ "+sbx.FormatRate(a.status.Uplink)+" ↓ "+sbx.FormatRate(a.status.Downlink))
 	}
-	required := []string{a.theme.accentText.Render(server), state}
+	required := []string{a.theme.accentText.Render(singleLine(server)), state}
 	line := strings.Join(slices.Concat(required, optional), "  ")
 	for len(optional) > 0 && lipgloss.Width(line) > a.width {
 		optional = optional[1:]
@@ -578,10 +578,11 @@ func (a app) footer() string {
 	}
 	right := ""
 	if a.notice.text != "" {
+		text := singleLine(a.notice.text)
 		if a.notice.danger {
-			right = a.theme.badgeBad.Render(a.notice.text)
+			right = a.theme.badgeBad.Render(text)
 		} else {
-			right = a.theme.badgeOK.Render(a.notice.text)
+			right = a.theme.badgeOK.Render(text)
 		}
 	} else if a.active == 0 {
 		right = a.proxies.filterSummary()

@@ -26,7 +26,3 @@ func (b *LogBuffer) Apply(batch LogBatch) {
 func (b *LogBuffer) Entries() []LogEntry {
 	return append([]LogEntry(nil), b.entries...)
 }
-
-func (b *LogBuffer) Len() int {
-	return len(b.entries)
-}

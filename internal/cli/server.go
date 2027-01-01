@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"net/url"
 	"strings"
 	"unicode"
 
@@ -112,11 +111,11 @@ func newServerAddCommand(flags *rootFlags) *cobra.Command {
 			if name == "" || strings.ContainsFunc(name, unicode.IsControl) {
 				return &UsageError{Msg: "enter a server name without control characters"}
 			}
-			if err := sbx.ParseURL(rawURL); err != nil {
+			scheme, err := sbx.ParseURL(rawURL)
+			if err != nil {
 				return &UsageError{Msg: err.Error()}
 			}
-			parsed, _ := url.Parse(rawURL)
-			if (insecure || caFile != "" || serverName != "") && parsed.Scheme == "http" {
+			if (insecure || caFile != "" || serverName != "") && scheme == "http" {
 				return &UsageError{Msg: "TLS settings require an https URL"}
 			}
 			file, err := config.Load()

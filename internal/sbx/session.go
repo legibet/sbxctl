@@ -138,8 +138,7 @@ func (s *Session) Start() {
 		if s.closed {
 			return
 		}
-		s.wg.Add(1)
-		go s.connectLoop()
+		s.wg.Go(s.connectLoop)
 	})
 }
 
@@ -224,7 +223,6 @@ func (s *Session) emitStreamConn(ctx context.Context, event *ConnEvent) bool {
 }
 
 func (s *Session) connectLoop() {
-	defer s.wg.Done()
 	attempt := 0
 	delay := s.backoffStart
 	for {
@@ -288,12 +286,12 @@ func (s *Session) startStreamLocked(stream Stream) {
 	s.nextStreamID++
 	id := s.nextStreamID
 	s.streams[stream] = streamRun{id: id, cancel: cancel}
-	s.wg.Add(1)
-	go s.runStream(ctx, stream, id)
+	s.wg.Go(func() {
+		s.runStream(ctx, stream, id)
+	})
 }
 
 func (s *Session) runStream(ctx context.Context, stream Stream, id uint64) {
-	defer s.wg.Done()
 	defer func() {
 		s.mu.Lock()
 		if running, ok := s.streams[stream]; ok && running.id == id {
