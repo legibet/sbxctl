@@ -137,6 +137,13 @@ func TestParseURL(t *testing.T) {
 			if scheme != test.wantScheme || host != test.wantHost || target != test.wantTarget {
 				t.Fatalf("parseURL() = %q, %q, %q; want %q, %q, %q", scheme, host, target, test.wantScheme, test.wantHost, test.wantTarget)
 			}
+			gotScheme, err := ParseURL(test.url)
+			if (err != nil) != test.wantError {
+				t.Fatalf("ParseURL() error = %v, wantError %v", err, test.wantError)
+			}
+			if gotScheme != test.wantScheme {
+				t.Fatalf("ParseURL() scheme = %q, want %q", gotScheme, test.wantScheme)
+			}
 		})
 	}
 }

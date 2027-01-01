@@ -30,9 +30,9 @@ type Client struct {
 	svc  daemon.StartedServiceClient
 }
 
-func ParseURL(rawURL string) error {
-	_, _, _, err := parseURL(rawURL)
-	return err
+func ParseURL(rawURL string) (string, error) {
+	scheme, _, _, err := parseURL(rawURL)
+	return scheme, err
 }
 
 func parseURL(rawURL string) (scheme, host, target string, err error) {

@@ -313,7 +313,7 @@ func (a *app) saveServer(connect bool) tea.Cmd {
 	case name != f.original.name && exists:
 		f.err, f.errorField = "Name already exists. Choose another name.", serverNameField
 	default:
-		if err := sbx.ParseURL(server.URL); err != nil {
+		if _, err := sbx.ParseURL(server.URL); err != nil {
 			f.err, f.errorField = err.Error(), serverURLField
 		}
 	}
