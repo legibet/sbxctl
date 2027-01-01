@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -40,7 +41,11 @@ func right(header string) column {
 }
 
 func (t *table) Row(values ...string) {
-	t.rows = append(t.rows, values)
+	sanitized := make([]string, len(values))
+	for index, value := range values {
+		sanitized[index] = sanitizeText(value)
+	}
+	t.rows = append(t.rows, sanitized)
 }
 
 func (t *table) Flush() error {
@@ -121,4 +126,55 @@ func stdoutIsTerminal() bool {
 func colorsEnabled(flags *rootFlags) bool {
 	_, noColor := os.LookupEnv("NO_COLOR")
 	return stdoutIsTerminal() && !flags.NoColor && !noColor
+}
+
+// sanitizeText removes all terminal escape sequences and control characters.
+func sanitizeText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, ansi.Strip(s))
+}
+
+// sanitizeColoredText removes unsafe terminal escape sequences and control
+// characters while preserving standard 7-bit CSI SGR color sequences.
+func sanitizeColoredText(s string) string {
+	p := ansi.GetParser()
+	defer ansi.PutParser(p)
+
+	var out strings.Builder
+	out.Grow(len(s))
+
+	var state byte
+	styled := false
+	for rest := s; len(rest) > 0; {
+		seq, width, n, newState := ansi.DecodeSequence(rest, state, p)
+		state = newState
+		if n == 0 {
+			break
+		}
+		rest = rest[n:]
+
+		if width > 0 {
+			out.WriteString(seq)
+			continue
+		}
+		if newState == ansi.NormalState && strings.HasPrefix(seq, "\x1b[") {
+			cmd := ansi.Cmd(p.Command())
+			if cmd.Final() == 'm' && cmd.Prefix() == 0 && cmd.Intermediate() == 0 {
+				out.WriteString(seq)
+				styled = !isSGRReset(p.Params())
+			}
+		}
+	}
+	if styled {
+		out.WriteString(ansi.ResetStyle)
+	}
+	return out.String()
+}
+
+func isSGRReset(params ansi.Params) bool {
+	return len(params) == 0 || (len(params) == 1 && !params[0].HasMore() && params[0].Param(0) == 0)
 }
