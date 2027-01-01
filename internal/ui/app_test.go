@@ -65,8 +65,8 @@ func TestSessionEventsRouteToWorkspaces(t *testing.T) {
 		newConnectionEvent(sbx.Connection{ID: "connection"}),
 	}}})
 	a.applySessionEvent(&sbx.LogsEvent{Batch: sbx.LogBatch{Reset: true, Entries: []sbx.LogEntry{{Level: sbx.LevelDebug, Message: "debug"}}}})
-	if len(a.connections.rows) != 1 || a.logs.buffer.Len() != 1 {
-		t.Fatalf("routed rows = connections %d, logs %d", len(a.connections.rows), a.logs.buffer.Len())
+	if len(a.connections.rows) != 1 || len(a.logs.buffer.Entries()) != 1 {
+		t.Fatalf("routed rows = connections %d, logs %d", len(a.connections.rows), len(a.logs.buffer.Entries()))
 	}
 
 	unavailable := errors.New("unsupported")

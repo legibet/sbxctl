@@ -196,7 +196,7 @@ func TestServerEditsSelectionAndDeletion(t *testing.T) {
 	if len(a.file.Servers) != 1 || a.file.Servers["spare"] != spare {
 		t.Fatal("deleting the active record changed an unrelated record")
 	}
-	if a.logs.buffer.Len() != 0 || a.proxies.client != nil || a.connections.client != nil || a.logs.client != nil {
+	if len(a.logs.buffer.Entries()) != 0 || a.proxies.client != nil || a.connections.client != nil || a.logs.client != nil {
 		t.Fatal("disconnected workspaces retained old data or clients")
 	}
 	assertSavedServers(t, a.file)
