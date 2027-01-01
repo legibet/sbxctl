@@ -11,16 +11,22 @@ import (
 	"github.com/legibet/sbxctl/internal/sbx"
 )
 
+var lineBreakReplacer = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
+
+func singleLine(text string) string {
+	return lineBreakReplacer.Replace(text)
+}
+
 func fitLine(text string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	text = ansi.Truncate(text, width, "")
+	text = ansi.Truncate(singleLine(text), width, "")
 	return text + strings.Repeat(" ", max(0, width-lipgloss.Width(text)))
 }
 
 func cell(text string, width int, right bool) string {
-	text = ansi.Truncate(text, max(0, width), "")
+	text = ansi.Truncate(singleLine(text), max(0, width), "")
 	padding := strings.Repeat(" ", max(0, width-lipgloss.Width(text)))
 	if right {
 		return padding + text
