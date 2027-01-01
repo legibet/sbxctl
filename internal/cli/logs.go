@@ -103,9 +103,11 @@ func filterLogs(entries []sbx.LogEntry, maxLevel sbx.LogLevel, search string) []
 
 func writeLogTable(cmd *cobra.Command, entries []sbx.LogEntry, color bool) error {
 	for _, entry := range entries {
-		message := entry.Message
-		if !color {
-			message = ansi.Strip(message)
+		var message string
+		if color {
+			message = sanitizeColoredText(entry.Message)
+		} else {
+			message = sanitizeText(entry.Message)
 		}
 		if _, err := fmt.Fprintln(cmd.OutOrStdout(), message); err != nil {
 			return err
