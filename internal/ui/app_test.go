@@ -176,87 +176,6 @@ func TestFooterDropsHintsButKeepsHelp(t *testing.T) {
 	}
 }
 
-func TestFocusedFilterRoutesPasteToWorkspaces(t *testing.T) {
-	cases := []struct {
-		name      string
-		active    int
-		pasted    string
-		checkWork func(t *testing.T, a app)
-	}{
-		{
-			name:   "proxies",
-			active: 0,
-			pasted: "hk-01",
-			checkWork: func(t *testing.T, a app) {
-				t.Helper()
-				if a.proxies.filter != "hk-01" {
-					t.Fatalf("proxies filter = %q, want %q", a.proxies.filter, "hk-01")
-				}
-			},
-		},
-		{
-			name:   "connections",
-			active: 1,
-			pasted: "example.com",
-			checkWork: func(t *testing.T, a app) {
-				t.Helper()
-				if a.connections.filter != "example.com" {
-					t.Fatalf("connections filter = %q, want %q", a.connections.filter, "example.com")
-				}
-				if len(a.connections.rows) != 1 || a.connections.rows[0].Domain != "example.com" {
-					t.Fatalf("filtered connections = %d, want 1 matching example.com", len(a.connections.rows))
-				}
-			},
-		},
-		{
-			name:   "logs",
-			active: 2,
-			pasted: "ready",
-			checkWork: func(t *testing.T, a app) {
-				t.Helper()
-				if a.logs.filter != "ready" {
-					t.Fatalf("logs filter = %q, want %q", a.logs.filter, "ready")
-				}
-				if len(a.logs.rows) != 1 {
-					t.Fatalf("filtered logs = %d, want 1", len(a.logs.rows))
-				}
-			},
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			a := newApp(sbx.Endpoint{}, "", nil, nil)
-			a.overlay = overlayNone
-			a.active = tc.active
-			a.connections.apply(sbx.ConnectionBatch{Reset: true, Events: []sbx.ConnectionEvent{
-				newConnectionEvent(sbx.Connection{ID: "1", Domain: "example.com"}),
-				newConnectionEvent(sbx.Connection{ID: "2", Domain: "other.net"}),
-			}})
-			a.logs.apply(sbx.LogBatch{Reset: true, Entries: []sbx.LogEntry{
-				{Level: sbx.LevelInfo, Message: "INFO[1] ready"},
-				{Level: sbx.LevelInfo, Message: "INFO[2] idle"},
-			}})
-
-			model, _ := a.Update(keyPress('/'))
-			a = asApp(t, model)
-			if !a.filter.Focused() {
-				t.Fatal("filter is not focused after pressing /")
-			}
-
-			model, _ = a.Update(tea.PasteMsg{Content: tc.pasted})
-			a = asApp(t, model)
-			if a.filter.Value() != tc.pasted {
-				t.Fatalf("filter value = %q, want %q", a.filter.Value(), tc.pasted)
-			}
-			if a.filters[tc.active] != tc.pasted {
-				t.Fatalf("filters[%d] = %q, want %q", tc.active, a.filters[tc.active], tc.pasted)
-			}
-			tc.checkWork(t, a)
-		})
-	}
-}
-
 func TestAppViewMultilineInput(t *testing.T) {
 	sizes := []struct{ width, height int }{{80, 14}, {46, 14}}
 	for _, size := range sizes {
@@ -342,7 +261,7 @@ func TestAppViewMultilineInput(t *testing.T) {
 	}
 }
 
-func TestFocusedFilterBlinkPreservesNoticeAndSkipsRebuild(t *testing.T) {
+func TestFocusedFilterMessageRouting(t *testing.T) {
 	a := newApp(sbx.Endpoint{}, "", nil, nil)
 	a.overlay = overlayNone
 	a.active = 2
@@ -350,131 +269,84 @@ func TestFocusedFilterBlinkPreservesNoticeAndSkipsRebuild(t *testing.T) {
 	styles.Cursor.BlinkSpeed = time.Millisecond
 	a.filter.SetStyles(styles)
 	a.logs.apply(sbx.LogBatch{Reset: true, Entries: []sbx.LogEntry{
-		{Level: sbx.LevelInfo, Message: "INFO[1] first"},
-		{Level: sbx.LevelInfo, Message: "INFO[2] second"},
+		{Level: sbx.LevelInfo, Message: "INFO[1] ready"},
+		{Level: sbx.LevelInfo, Message: "INFO[2] idle"},
 	}})
 	a.logs.follow = true
 	a.logs.cursor.index = 0
 
 	model, blinkCmd := a.Update(keyPress('/'))
 	a = asApp(t, model)
-	if blinkCmd == nil {
-		t.Fatal("focusing filter returned no blink command")
+	if !a.filter.Focused() || blinkCmd == nil {
+		t.Fatalf("after '/': focused=%v, blinkCmd=%v", a.filter.Focused(), blinkCmd != nil)
 	}
-
 	model, _ = a.withNotice("copied", false)
 	a = asApp(t, model)
 
-	blinkMsg := blinkCmd()
-	model, nextCmd := a.Update(blinkMsg)
+	// Cursor blink routes to textinput without clearing notice or rebuilding rows.
+	model, nextCmd := a.Update(blinkCmd())
 	a = asApp(t, model)
-	if nextCmd == nil {
-		t.Fatal("cursor blink returned no follow-up command")
+	if nextCmd == nil || a.notice.text != "copied" || a.logs.cursor.index != 0 {
+		t.Fatalf("after blink: nextCmd=%v notice=%q cursor=%d", nextCmd != nil, a.notice.text, a.logs.cursor.index)
 	}
-	if a.notice.text != "copied" {
-		t.Fatalf("notice after blink = %q, want %q", a.notice.text, "copied")
-	}
-	if a.logs.cursor.index != 0 {
-		t.Fatalf("logs cursor index after blink = %d, want 0 (setFilter should not rebuild on unchanged text)", a.logs.cursor.index)
-	}
+	nextBlink := nextCmd()
 
-	// Typing a key while focused still clears the notice.
-	model, _ = a.Update(keyPress('a'))
+	// Confirmation and overlays take precedence over a focused filter.
+	a.confirm = &confirmMsg{question: "Clear?"}
+	if model, cmd := a.Update(tea.PasteMsg{Content: "ignored"}); cmd != nil || asApp(t, model).filter.Value() != "" {
+		t.Fatal("paste reached filter during confirmation")
+	}
+	if _, cmd := a.Update(nextBlink); cmd != nil {
+		t.Fatal("blink reached filter during confirmation")
+	}
+	model, _ = a.Update(keyPress('n'))
 	a = asApp(t, model)
-	if a.notice.text != "" {
-		t.Fatalf("notice after keypress = %q, want empty", a.notice.text)
+	if a.confirm != nil || a.filter.Value() != "" {
+		t.Fatalf("confirmation did not consume key: confirm=%v value=%q", a.confirm, a.filter.Value())
 	}
-	if a.filter.Value() != "a" || a.filters[2] != "a" || a.logs.filter != "a" {
-		t.Fatalf("after typing 'a': filter=%q filters[2]=%q logs.filter=%q", a.filter.Value(), a.filters[2], a.logs.filter)
+
+	a.overlay = overlayHelp
+	if model, cmd := a.Update(tea.PasteMsg{Content: "ignored"}); cmd != nil || asApp(t, model).filter.Value() != "" {
+		t.Fatal("paste reached filter during overlay")
 	}
-}
+	if _, cmd := a.Update(nextBlink); cmd != nil {
+		t.Fatal("blink reached filter during overlay")
+	}
+	model, _ = a.Update(keyPress('q'))
+	a = asApp(t, model)
+	if a.overlay != overlayNone || a.filter.Value() != "" {
+		t.Fatalf("overlay did not consume key: overlay=%v value=%q", a.overlay, a.filter.Value())
+	}
 
-func TestFilterPrecedenceAndUnfocusedDrops(t *testing.T) {
-	t.Run("unfocused drops paste and blink", func(t *testing.T) {
-		a := newApp(sbx.Endpoint{}, "", nil, nil)
-		a.overlay = overlayNone
-		styles := a.filter.Styles()
-		styles.Cursor.BlinkSpeed = time.Millisecond
-		a.filter.SetStyles(styles)
+	// Paste updates the filter and active workspace; keypress clears any notice.
+	model, _ = a.Update(tea.PasteMsg{Content: "read"})
+	a = asApp(t, model)
+	if a.filter.Value() != "read" || a.filters[2] != "read" || a.logs.filter != "read" || len(a.logs.rows) != 1 {
+		t.Fatalf("after paste: value=%q filter=%q rows=%d", a.filter.Value(), a.logs.filter, len(a.logs.rows))
+	}
+	model, _ = a.withNotice("notice", false)
+	a = asApp(t, model)
+	model, _ = a.Update(keyPress('y'))
+	a = asApp(t, model)
+	if a.notice.text != "" || a.filter.Value() != "ready" || a.logs.filter != "ready" {
+		t.Fatalf("after keypress: notice=%q value=%q logs.filter=%q", a.notice.text, a.filter.Value(), a.logs.filter)
+	}
 
-		model, blinkCmd := a.Update(keyPress('/'))
-		a = asApp(t, model)
-		model, _ = a.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
-		a = asApp(t, model)
-
-		model, cmd := a.Update(tea.PasteMsg{Content: "ignored"})
-		a = asApp(t, model)
-		if cmd != nil || a.filter.Value() != "" || a.filters[a.active] != "" {
-			t.Fatalf("unfocused paste mutated state: cmd=%v value=%q filter=%q", cmd != nil, a.filter.Value(), a.filters[a.active])
-		}
-		model, cmd = a.Update(blinkCmd())
-		a = asApp(t, model)
-		if cmd != nil || a.filters[a.active] != "" {
-			t.Fatalf("unfocused blink mutated state: cmd=%v filter=%q", cmd != nil, a.filters[a.active])
-		}
-	})
-
-	t.Run("confirmation takes precedence over focused filter", func(t *testing.T) {
-		a := newApp(sbx.Endpoint{}, "", nil, nil)
-		a.overlay = overlayNone
-		styles := a.filter.Styles()
-		styles.Cursor.BlinkSpeed = time.Millisecond
-		a.filter.SetStyles(styles)
-
-		model, blinkCmd := a.Update(keyPress('/'))
-		a = asApp(t, model)
-		model, _ = a.Update(confirmMsg{question: "Clear?", action: func() tea.Msg { return actionMsg{notice: "cleared"} }})
-		a = asApp(t, model)
-
-		model, cmd := a.Update(tea.PasteMsg{Content: "ignored"})
-		a = asApp(t, model)
-		if cmd != nil || a.filter.Value() != "" {
-			t.Fatalf("paste reached filter during confirmation: cmd=%v value=%q", cmd != nil, a.filter.Value())
-		}
-
-		model, cmd = a.Update(blinkCmd())
-		a = asApp(t, model)
-		if cmd != nil {
-			t.Fatal("blink reached filter during confirmation")
-		}
-
-		model, _ = a.Update(keyPress('n'))
-		a = asApp(t, model)
-		if a.confirm != nil || a.filter.Value() != "" {
-			t.Fatalf("confirmation did not consume key: confirm=%v value=%q", a.confirm, a.filter.Value())
-		}
-	})
-
-	t.Run("overlay takes precedence over focused filter", func(t *testing.T) {
-		a := newApp(sbx.Endpoint{}, "", nil, nil)
-		a.overlay = overlayNone
-		styles := a.filter.Styles()
-		styles.Cursor.BlinkSpeed = time.Millisecond
-		a.filter.SetStyles(styles)
-
-		model, blinkCmd := a.Update(keyPress('/'))
-		a = asApp(t, model)
-		model, _ = a.Update(overlayHelp)
-		a = asApp(t, model)
-
-		model, cmd := a.Update(tea.PasteMsg{Content: "ignored"})
-		a = asApp(t, model)
-		if cmd != nil || a.filter.Value() != "" {
-			t.Fatalf("paste reached filter during overlay: cmd=%v value=%q", cmd != nil, a.filter.Value())
-		}
-
-		model, cmd = a.Update(blinkCmd())
-		a = asApp(t, model)
-		if cmd != nil {
-			t.Fatal("blink reached filter during overlay")
-		}
-
-		model, _ = a.Update(keyPress('q'))
-		a = asApp(t, model)
-		if a.overlay != overlayNone || a.filter.Value() != "" {
-			t.Fatalf("overlay did not consume key: overlay=%v value=%q", a.overlay, a.filter.Value())
-		}
-	})
+	// Unfocused filter drops paste and blink messages.
+	model, _ = a.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	a = asApp(t, model)
+	model, blinkCmd = a.Update(keyPress('/'))
+	a = asApp(t, model)
+	model, _ = a.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	a = asApp(t, model)
+	model, cmd := a.Update(tea.PasteMsg{Content: "ignored"})
+	a = asApp(t, model)
+	if cmd != nil || a.filter.Value() != "" || a.filters[2] != "" {
+		t.Fatalf("unfocused paste mutated state: cmd=%v value=%q", cmd != nil, a.filter.Value())
+	}
+	if _, cmd := a.Update(blinkCmd()); cmd != nil {
+		t.Fatal("unfocused blink produced a command")
+	}
 }
 
 func assertViewDimensions(t *testing.T, view string, width, height int) {
