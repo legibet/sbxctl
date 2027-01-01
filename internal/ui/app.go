@@ -181,6 +181,13 @@ func (a app) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		command := a.handleServerForm(message)
 		return a, command
 	}
+	if a.confirm == nil && a.overlay == overlayNone && a.filter.Focused() {
+		if _, ok := message.(tea.KeyPressMsg); ok && a.notice.text != "" {
+			a.notice.text = ""
+			a.notice.danger = false
+		}
+		return a.handleFilter(message)
+	}
 	msg, ok := message.(tea.KeyPressMsg)
 	if !ok {
 		return a, nil
@@ -202,9 +209,6 @@ func (a app) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if a.overlay != overlayNone {
 		return a.handleOverlay(msg)
-	}
-	if a.filter.Focused() {
-		return a.handleFilter(msg)
 	}
 	if command, matched := a.handleGlobal(msg); matched {
 		return a, command
@@ -333,24 +337,29 @@ func (a *app) handleGlobal(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-func (a *app) handleFilter(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "ctrl+c":
-		return *a, tea.Quit
-	case "esc":
-		a.filter.SetValue("")
-		a.filter.Blur()
-		a.filters[a.active] = ""
-		a.currentWorkspace().setFilter("")
-		return *a, nil
-	case "enter":
-		a.filter.Blur()
-		return *a, nil
+func (a *app) handleFilter(message tea.Msg) (tea.Model, tea.Cmd) {
+	if msg, ok := message.(tea.KeyPressMsg); ok {
+		switch msg.String() {
+		case "ctrl+c":
+			return *a, tea.Quit
+		case "esc":
+			a.filter.SetValue("")
+			a.filter.Blur()
+			a.filters[a.active] = ""
+			a.currentWorkspace().setFilter("")
+			return *a, nil
+		case "enter":
+			a.filter.Blur()
+			return *a, nil
+		}
 	}
-	input, command := a.filter.Update(msg)
+	previous := a.filter.Value()
+	input, command := a.filter.Update(message)
 	a.filter = input
-	a.filters[a.active] = input.Value()
-	a.currentWorkspace().setFilter(input.Value())
+	if value := input.Value(); value != previous {
+		a.filters[a.active] = value
+		a.currentWorkspace().setFilter(value)
+	}
 	return *a, command
 }
 
