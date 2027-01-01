@@ -29,13 +29,13 @@ func renderOverlay(title, content string, width, height int, t theme) string {
 	innerWidth := max(contentWidth+2, lipgloss.Width(title)+4)
 	innerWidth = min(innerWidth, max(1, width-4))
 	topFill := max(0, innerWidth-lipgloss.Width(title)-3)
-	top := t.dimText.Foreground(t.rule).Render("╭─ ") + t.title.Render(title) + t.dimText.Foreground(t.rule).Render(" "+strings.Repeat("─", topFill)+"╮")
+	top := t.dimText.Render("╭─ ") + t.title.Render(title) + t.dimText.Render(" "+strings.Repeat("─", topFill)+"╮")
 	box := []string{fitLine(top, innerWidth+2)}
 	for _, line := range contentLines {
 		body := " " + cell(line, max(0, innerWidth-2), false) + " "
-		box = append(box, t.dimText.Foreground(t.rule).Render("│")+body+t.dimText.Foreground(t.rule).Render("│"))
+		box = append(box, t.dimText.Render("│")+body+t.dimText.Render("│"))
 	}
-	box = append(box, t.dimText.Foreground(t.rule).Render("╰"+strings.Repeat("─", innerWidth)+"╯"))
+	box = append(box, t.dimText.Render("╰"+strings.Repeat("─", innerWidth)+"╯"))
 	placed := lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, strings.Join(box, "\n"))
 	return exactLines(strings.Split(placed, "\n"), width, height)
 }

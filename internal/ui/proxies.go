@@ -174,7 +174,7 @@ func (w *proxiesWorkspace) view() string {
 	left := strings.Split(w.leftView(leftWidth), "\n")
 	right := strings.Split(w.rightView(rightWidth), "\n")
 	lines := make([]string, w.height)
-	rule := w.theme.dimText.Foreground(w.theme.rule).Render("│")
+	rule := w.theme.dimText.Render("│")
 	for i := range lines {
 		lines[i] = left[i] + rule + right[i]
 	}
