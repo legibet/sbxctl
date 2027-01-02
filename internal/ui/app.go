@@ -155,7 +155,10 @@ func (a app) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		a.syncStreams()
 		return a, waitSession(msg.session)
 	case tickMsg:
-		a.currentWorkspace().tick(time.Time(msg))
+		now := time.Time(msg)
+		a.proxies.tick(now)
+		a.connections.tick(now)
+		a.logs.tick(now)
 		return a, tick()
 	case confirmMsg:
 		confirm := msg
