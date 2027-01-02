@@ -127,7 +127,7 @@ func newServerAddCommand(flags *rootFlags) *cobra.Command {
 			}
 			file.Servers[name] = config.Server{
 				URL:    rawURL,
-				Secret: flags.Secret,
+				Secret: resolveSecret(*flags),
 				TLS: config.TLS{
 					CAFile:     caFile,
 					ServerName: serverName,

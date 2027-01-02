@@ -22,7 +22,7 @@ func resolveEndpoint(flags rootFlags, file *config.File) (resolved, error) {
 		return resolved{}, &UsageError{Msg: "--url and --server cannot be used together"}
 	}
 	if flags.urlSet {
-		return resolved{URL: flags.URL, Secret: flags.Secret}, nil
+		return resolved{URL: flags.URL, Secret: resolveSecret(flags)}, nil
 	}
 
 	serverName := flags.Server
@@ -42,11 +42,7 @@ func resolveEndpoint(flags rootFlags, file *config.File) (resolved, error) {
 	}
 
 	if envURL := os.Getenv("SBXCTL_URL"); envURL != "" {
-		result := resolved{URL: envURL, Secret: os.Getenv("SBXCTL_SECRET")}
-		if flags.secretSet {
-			result.Secret = flags.Secret
-		}
-		return result, nil
+		return resolved{URL: envURL, Secret: resolveSecret(flags)}, nil
 	}
 
 	if file.Current != "" {
@@ -59,6 +55,13 @@ func resolveEndpoint(flags rootFlags, file *config.File) (resolved, error) {
 		}
 	}
 	return resolved{}, errNoServer
+}
+
+func resolveSecret(flags rootFlags) string {
+	if flags.secretSet {
+		return flags.Secret
+	}
+	return os.Getenv("SBXCTL_SECRET")
 }
 
 func resolvedFromServer(name string, server config.Server) resolved {
